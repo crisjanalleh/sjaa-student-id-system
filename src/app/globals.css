@@ -419,14 +419,26 @@ body {
 .inp,
 select.inp,
 textarea.inp {
+  box-sizing: border-box;
+  min-width: 0;
   width: 100%;
   background: var(--field-bg);
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   padding: var(--d-inp-y) 11px;
   font-size: 14px;
+  line-height: 1.4;
   color: var(--ink);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+textarea.inp {
+  min-height: 5rem;
+  resize: vertical;
+}
+
+.inp.inp-with-action {
+  padding-right: 44px;
 }
 
 .inp:focus {
@@ -492,6 +504,9 @@ textarea.inp {
 }
 .inp.inp-icon {
   padding-left: 34px;
+}
+.field-wrap:focus-within .field-icon {
+  color: var(--academic-blue);
 }
 .field-ok {
   position: absolute;
@@ -936,6 +951,7 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
 .select-field {
   position: relative;
   display: block;
+  min-width: 0;
   width: 100%;
 }
 .select-native {
@@ -952,9 +968,14 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
   justify-content: space-between;
   gap: 10px;
   width: 100%;
+  min-width: 0;
   padding-right: 14px;
   text-align: left;
   cursor: pointer;
+}
+.select-trigger:focus-visible {
+  outline: 2px solid var(--academic-blue);
+  outline-offset: 2px;
 }
 .select-trigger:disabled { cursor: not-allowed; opacity: 0.6; }
 .select-value { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

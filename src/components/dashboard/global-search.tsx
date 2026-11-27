@@ -92,7 +92,7 @@ export default function GlobalSearch() {
 
   return (
     <div ref={rootRef} className="relative w-full sm:w-80 lg:w-96">
-      <Search className="text-muted pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" aria-hidden />
+      <Search className="field-icon left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" aria-hidden />
       <input
         type="text"
         role="combobox"
@@ -111,14 +111,13 @@ export default function GlobalSearch() {
         onFocus={() => setOpen(true)}
         onKeyDown={onKeyDown}
         placeholder="Search name, application code or student ID"
-        className="inp global-search-input h-10 w-full rounded-full text-sm shadow-xs"
-        style={{ paddingLeft: "2.75rem", paddingRight: "2.75rem" }}
+        className="inp inp-icon inp-with-action global-search-input h-10 w-full rounded-full text-sm shadow-xs"
       />
-      <span className="absolute right-3 top-1/2 -translate-y-1/2">
+      <span className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center">
         {loading ? (
           <Loader2 className="text-muted h-4 w-4 animate-spin" aria-label="Searching" />
         ) : query ? (
-          <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); setResults([]); setTotal(0); setOpen(false); }} className="text-muted hover:text-[var(--ink)]">
+          <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); setResults([]); setTotal(0); setOpen(false); }} className="text-muted flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-[var(--line)] hover:text-[var(--ink)]">
             <X className="h-4 w-4" aria-hidden />
           </button>
         ) : null}

@@ -2,6 +2,7 @@
 
 import { BadgeCheck, ChevronLeft, ChevronRight, Download, Plus, Search, ShieldCheck, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import SelectField from "@/components/select-field";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 
 type Term = {
@@ -297,14 +298,14 @@ export default function ValidationManager({
       <section className="card grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div>
           <label className="lbl" htmlFor="validation_term">Academic term</label>
-          <select id="validation_term" className="inp" value={termId} onChange={(event) => { setTermId(event.target.value); setPage(1); }}>
+          <SelectField id="validation_term" className="inp" value={termId} onChange={(event) => { setTermId(event.target.value); setPage(1); }}>
             {!terms.length && <option value="">No terms created</option>}
             {terms.map((term) => (
               <option key={term.id} value={term.id}>
                 {term.schoolYear} · {SEMESTER_LABEL[term.semester]} · {term.status}
               </option>
             ))}
-          </select>
+          </SelectField>
           {selectedTerm && (
             <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
               <span className={`badge ${selectedTerm.status === "open" ? "badge-approved" : selectedTerm.status === "closed" ? "badge-neutral" : "badge-pending"}`}>
@@ -338,10 +339,10 @@ export default function ValidationManager({
           </div>
           <div>
             <label className="lbl" htmlFor="term_semester">Semester</label>
-            <select id="term_semester" className="inp" value={createSemester} onChange={(event) => setCreateSemester(event.target.value as Term["semester"])}>
+            <SelectField id="term_semester" className="inp" value={createSemester} onChange={(event) => setCreateSemester(event.target.value as Term["semester"])}>
               <option value="first">First Semester</option>
               <option value="second">Second Semester</option>
-            </select>
+            </SelectField>
           </div>
           <div>
             <label className="lbl" htmlFor="term_start">Start date (optional)</label>
@@ -376,25 +377,37 @@ export default function ValidationManager({
           </div>
 
           <section className="card overflow-hidden">
-            <div className="grid gap-3 border-b p-4 md:grid-cols-[minmax(220px,1fr)_160px_160px_180px_auto]" style={{ borderColor: "var(--line)" }}>
-              <form className="relative" onSubmit={(event) => { event.preventDefault(); setSearch(searchText.trim()); setPage(1); }}>
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
-                <input className="inp pl-9" value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Search name, LRN, control no." aria-label="Search students" />
+            <div className="grid gap-3 border-b p-4 md:grid-cols-2 xl:grid-cols-[minmax(220px,1fr)_160px_160px_180px_auto]" style={{ borderColor: "var(--line)" }}>
+              <form className="relative min-w-0" onSubmit={(event) => { event.preventDefault(); setSearch(searchText.trim()); setPage(1); }}>
+                <Search className="field-icon left-3 top-1/2 h-4 w-4 -translate-y-1/2" aria-hidden />
+                <input className="inp inp-icon inp-with-action" value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Search name, LRN, control no." aria-label="Search students" />
+                {searchText && (
+                  <button
+                    type="button"
+                    className="text-muted absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full transition-colors hover:bg-[var(--line)] hover:text-[var(--ink)]"
+                    aria-label="Clear student search"
+                    onClick={() => { setSearchText(""); setSearch(""); setPage(1); }}
+                  >
+                    <X className="h-4 w-4" aria-hidden />
+                  </button>
+                )}
               </form>
-              <select className="inp" aria-label="Filter by grade" value={grade} onChange={(event) => { setGrade(event.target.value); setPage(1); }}>
+              <SelectField className="inp" aria-label="Filter by grade" value={grade} onChange={(event) => { setGrade(event.target.value); setPage(1); }}>
                 <option value="">All grades</option>
                 {GRADE_LEVELS.map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
-              <select className="inp" aria-label="Filter by strand" value={strand} onChange={(event) => { setStrand(event.target.value); setPage(1); }}>
+              </SelectField>
+              <SelectField className="inp" aria-label="Filter by strand" value={strand} onChange={(event) => { setStrand(event.target.value); setPage(1); }}>
                 <option value="">All strands</option>
                 {TRACK_STRANDS.map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
-              <select className="inp" aria-label="Filter by validation status" value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}>
+              </SelectField>
+              <SelectField className="inp" aria-label="Filter by validation status" value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}>
                 {statusFilterOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSearchText(""); setSearch(""); setGrade(""); setStrand(""); setStatus(""); setPage(1); }}>
-                <X className="h-4 w-4" aria-hidden /> Clear
-              </button>
+              </SelectField>
+              {(search || searchText || grade || strand || status) && (
+                <button type="button" className="btn btn-ghost btn-sm justify-self-start" onClick={() => { setSearchText(""); setSearch(""); setGrade(""); setStrand(""); setStatus(""); setPage(1); }}>
+                  <X className="h-4 w-4" aria-hidden /> Clear filters
+                </button>
+              )}
             </div>
             {selectedTerm.status !== "open" && (
               <p className="border-b px-4 py-2 text-xs text-muted" style={{ borderColor: "var(--line)" }}>
@@ -484,27 +497,27 @@ export default function ValidationManager({
             </div>
             <div>
               <label className="lbl" htmlFor="validation_action">Action</label>
-              <select id="validation_action" className="inp" value={action} onChange={(event) => setAction(event.target.value)}>
+              <SelectField id="validation_action" className="inp" value={action} onChange={(event) => setAction(event.target.value)}>
                 {activeRow.validationStatus !== "validated" && <option value="validated">Validated (official enrollment confirmed)</option>}
                 <option value="not_enrolled">Not enrolled</option>
                 <option value="exempt">Exempt</option>
                 {activeRow.validationStatus === "validated" && <option value="revoked">Revoke validation</option>}
                 {activeRow.validationStatus !== "not_yet_validated" && <option value="correct">Correct grade/strand snapshot</option>}
-              </select>
+              </SelectField>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="lbl" htmlFor="validation_grade">Grade for this term</label>
-                <select id="validation_grade" className="inp" value={actionGrade} onChange={(event) => { setActionGrade(event.target.value); if (event.target.value !== "Grade 11" && event.target.value !== "Grade 12") setActionStrand(""); }}>
+                <SelectField id="validation_grade" className="inp" value={actionGrade} onChange={(event) => { setActionGrade(event.target.value); if (event.target.value !== "Grade 11" && event.target.value !== "Grade 12") setActionStrand(""); }}>
                   {GRADE_LEVELS.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
+                </SelectField>
               </div>
               <div>
                 <label className="lbl" htmlFor="validation_strand">Track / strand</label>
-                <select id="validation_strand" className="inp" value={actionStrand} onChange={(event) => setActionStrand(event.target.value)} disabled={actionGrade !== "Grade 11" && actionGrade !== "Grade 12"}>
+                <SelectField id="validation_strand" className="inp" value={actionStrand} onChange={(event) => setActionStrand(event.target.value)} disabled={actionGrade !== "Grade 11" && actionGrade !== "Grade 12"}>
                   <option value="">Select…</option>
                   {TRACK_STRANDS.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
+                </SelectField>
               </div>
             </div>
             {action !== "validated" && (
