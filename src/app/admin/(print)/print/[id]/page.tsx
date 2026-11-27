@@ -9,32 +9,18 @@ import {
   printBatches,
   studentApplications,
 } from "@/db/schema";
-import { IdCard, type IdCardData } from "@/components/id-card";
+import { IdCard } from "@/components/id-card";
 import { formatDateTime } from "@/lib/format";
 import { normalizeTemplateSnapshot } from "@/lib/template";
 import PrintWorkflow from "./print-workflow";
 import { getPrintDetail } from "@/lib/print-progress";
 import { getAdminContext } from "@/lib/auth";
+import { idCardDataFromApplication } from "@/lib/id-card-data";
+import { validationGridFor } from "@/lib/id-validation-grid";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Print Batch Output" };
-
-function cardData(a: typeof studentApplications.$inferSelect): IdCardData {
-  const mi = a.middleName ? ` ${a.middleName.charAt(0)}.` : "";
-  const sfx = a.suffix ? ` ${a.suffix.toUpperCase()}` : "";
-  return {
-    controlNo: a.applicationCode,
-    studentIdNumber: a.studentIdNumber,
-    fullNameLine: `${a.lastName.toUpperCase()}, ${a.firstName.toUpperCase()}${mi}${sfx}`,
-    gradeLevel: a.gradeLevel,
-    trackStrand: a.trackStrand,
-    emergencyContactName: a.emergencyContactName,
-    emergencyContactPhone: a.emergencyContactPhone,
-    address: a.address,
-    studentSignatureDataUrl: a.studentSignatureDataUrl,
-  };
-}
 
 function chunks<T>(items: T[], pageSize: number): T[][] {
   const pages: T[][] = [];
@@ -66,7 +52,7 @@ export default async function PrintBatchOutputPage({
 
   // Data isolation: only applications captured into THIS batch are rendered.
   const items = await db
-    .select({ app: studentApplications })
+    .select({ app: studentApplications, cardSnapshot: printBatchItems.cardSnapshot })
     .from(printBatchItems)
     .innerJoin(studentApplications, eq(studentApplications.id, printBatchItems.applicationId))
     .where(eq(printBatchItems.batchId, id))
@@ -75,6 +61,27 @@ export default async function PrintBatchOutputPage({
   const template = normalizeTemplateSnapshot(batch.templateSnapshot);
   const cardsPerPage = 9;
   const pages = chunks(items, cardsPerPage);
+  const validationWarningCount = items.reduce((total, { app, cardSnapshot }) => {
+    if (cardSnapshot?.version !== 1) return total;
+    const data = cardSnapshot.cardData ?? idCardDataFromApplication(app);
+    return total + validationGridFor(
+      template.schoolYear,
+      data.gradeLevel,
+      cardSnapshot.validations ?? [],
+    ).outOfRange.length;
+  }, 0);
+
+  function cardProps(item: (typeof items)[number]) {
+    const { app, cardSnapshot } = item;
+    const currentSnapshot = cardSnapshot?.version === 1 ? cardSnapshot : null;
+    const photoStorageKey = currentSnapshot ? currentSnapshot.photoStorageKey : app.photoStorageKey;
+    return {
+      data: currentSnapshot?.cardData ?? idCardDataFromApplication(app),
+      photoUrl: photoStorageKey ? `/api/admin/applications/${app.id}/photo` : null,
+      validations: currentSnapshot?.validations ?? [],
+      legacyValidationOutput: cardSnapshot?.version === 0 && cardSnapshot.legacyOutput === true,
+    };
+  }
 
   return (
     <div className="print-output-page min-h-screen" style={{ background: "var(--bg)", color: "var(--ink)" }}>
@@ -105,27 +112,28 @@ export default async function PrintBatchOutputPage({
         csrfToken={ctx.csrfToken}
         initial={await getPrintDetail(batch.id)}
         orientation={template.orientation}
-        missingPhotos={items.filter(({ app }) => !app.photoStorageKey).length}
+        missingPhotos={items.filter(({ app, cardSnapshot }) =>
+          !(cardSnapshot?.version === 1 ? cardSnapshot.photoStorageKey : app.photoStorageKey),
+        ).length}
         frontSets={pages.map((pageItems, pageIndex) =>
-          pageItems.map(({ app }) => (
-            <IdCard
-              key={`f-${pageIndex}-${app.id}`}
-              variant="front"
-              template={template}
-              data={cardData(app)}
-              photoUrl={app.photoStorageKey ? `/api/admin/applications/${app.id}/photo` : null}
-            />
+          pageItems.map((item) => (
+            <IdCard key={`f-${pageIndex}-${item.app.id}`} variant="front" template={template} {...cardProps(item)} />
           )),
         )}
         backSets={pages.map((pageItems, pageIndex) =>
-          pageItems.map(({ app }) => (
-            <IdCard key={`b-${pageIndex}-${app.id}`} variant="back" template={template} data={cardData(app)} />
+          pageItems.map((item) => (
+            <IdCard key={`b-${pageIndex}-${item.app.id}`} variant="back" template={template} {...cardProps(item)} />
           )),
         )}
         notice={
           <div className="no-print mx-auto mb-4 mt-4 flex max-w-4xl items-start gap-2 rounded-md border px-4 py-3 text-xs leading-relaxed" style={{ borderColor: "var(--line-strong)", background: "var(--card)", color: "var(--muted)" }}>
             <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             <span>
+              {validationWarningCount > 0 && (
+                <strong className="mb-2 block text-amber-700">
+                  Warning: {validationWarningCount} validation record{validationWarningCount === 1 ? "" : "s"} fall outside the school-year rows shown on these cards and will not be displayed.
+                </strong>
+              )}
               Cards are laid out at exact CR80 size ({template.orientation === "portrait" ? "53.98 × 85.60" : "85.60 × 53.98"}&nbsp;mm). In the print
               dialog choose A4, 100% scale, and disable browser headers/footers. The front
               sheet and back sheet are separated by an automatic page break for duplex ID

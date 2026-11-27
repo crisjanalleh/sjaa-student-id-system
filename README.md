@@ -274,6 +274,22 @@ shows eligible approved/printed/claimed students and can export a term CSV.
 Identity/photo changes require an administrator reason and are blocked after
 print-batch reservation, printing, or claiming.
 
+The repeatable migration also adds validation provenance and per-card print
+snapshots. Back up the database, verify `DATABASE_URL` points to the intended
+non-production database, then run `npm run db:migrate`. Existing print items
+receive a legacy-output marker so historical reprints retain the validation
+grid appearance they had before this change. New batches snapshot student card
+data and term validation states when created; reprinting them does not read
+current validation records.
+
+To enter a verified physical stamp/sticker, open **Semester Validation**, select
+the applicable academic year and semester, and use **Historical entry** for a
+student with no record. Add a verification note and, if known, the original
+physical validation date. The digital entry timestamp is always the actual
+record-creation time. Historical entry creates one validated semester record;
+it never fills another semester or overwrites an existing record. Existing
+records must use the regular **Update** correction flow.
+
 The template page continues to use its existing settings and renderer. Import
 of Canva/Figma-exported front/back artwork and free field-layout editing are
 not included in this release; native Canva/Figma project-file import is also

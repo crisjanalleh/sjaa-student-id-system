@@ -28,7 +28,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const ELIGIBLE_STATUSES = ["approved", "printed", "claimed"] as const;
-const VALIDATION_ACTIONS = ["validated", "not_enrolled", "exempt", "revoked", "correct"] as const;
+const VALIDATION_ACTIONS = ["validated", "not_enrolled", "exempt", "revoked", "correct", "historical_validated"] as const;
 const PAGE_SIZE = 25;
 
 function json(status: number, body: Record<string, unknown>) {
@@ -144,6 +144,8 @@ export async function GET(req: Request) {
       validatedAt: validation?.validatedAt ?? null,
       validatingAdminName: validatingAdminName ?? null,
       reason: validation?.reason ?? null,
+      source: validation?.source ?? null,
+      physicalValidatedOn: validation?.physicalValidatedOn ?? null,
     })),
   }, { headers: { "cache-control": "private, no-store" } });
 }
@@ -165,11 +167,27 @@ export async function POST(req: Request) {
   const gradeLevel = cleanText(body.gradeLevel);
   const trackStrand = cleanText(body.trackStrand);
   const reason = cleanText(body.reason);
+  const isHistorical = action === "historical_validated";
+  const physicalValidatedOn = body.physicalValidatedOn == null || body.physicalValidatedOn === ""
+    ? null
+    : body.physicalValidatedOn;
   if (!Number.isInteger(applicationId) || applicationId <= 0 || !Number.isInteger(termId) || termId <= 0) {
     return json(400, { ok: false, error: "Invalid student or term." });
   }
   if (typeof action !== "string" || !(VALIDATION_ACTIONS as readonly string[]).includes(action)) {
     return json(422, { ok: false, error: "Select a valid validation action." });
+  }
+  if (
+    physicalValidatedOn !== null &&
+    (typeof physicalValidatedOn !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(physicalValidatedOn) ||
+      !Number.isFinite(Date.parse(`${physicalValidatedOn}T00:00:00.000Z`)) ||
+      new Date(Date.parse(`${physicalValidatedOn}T00:00:00.000Z`)).toISOString().slice(0, 10) !== physicalValidatedOn)
+  ) {
+    return json(422, { ok: false, error: "Enter a valid original physical validation date, or leave it blank if unknown." });
+  }
+  if (!isHistorical && physicalValidatedOn !== null) {
+    return json(422, { ok: false, error: "The original physical date is only accepted for historical validation entry." });
   }
   if (reason.length > 500) return json(422, { ok: false, error: "Reason must be 500 characters or fewer." });
   if (!(GRADE_LEVELS as readonly string[]).includes(gradeLevel)) {
@@ -179,7 +197,7 @@ export async function POST(req: Request) {
   if ((shs && !(TRACK_STRANDS as readonly string[]).includes(trackStrand)) || (!shs && trackStrand)) {
     return json(422, { ok: false, error: "Select a valid track/strand for the selected grade." });
   }
-  if (action !== "validated" && reason.length < 8) {
+  if ((action !== "validated" || isHistorical) && reason.length < 8) {
     return json(422, { ok: false, error: "Enter a reason of at least 8 characters." });
   }
 
@@ -188,7 +206,9 @@ export async function POST(req: Request) {
       const [term] = await tx.select().from(academicTerms)
         .where(eq(academicTerms.id, termId)).for("update").limit(1);
       if (!term) return { status: 404 as const };
-      if (term.status !== "open") return { status: 409 as const, type: "term" as const, termStatus: term.status };
+      if (!isHistorical && term.status !== "open") {
+        return { status: 409 as const, type: "term" as const, termStatus: term.status };
+      }
 
       const [app] = await tx.select().from(studentApplications)
         .where(eq(studentApplications.id, applicationId))
@@ -207,12 +227,15 @@ export async function POST(req: Request) {
         .limit(1);
 
       const previousStatus = current?.status ?? null;
-      const mutation = validationMutationTarget(
-        action as ValidationAction,
-        (current?.status ?? null) as TermValidationStatus | null,
-      );
-      if (!mutation.ok) return { status: 409 as const, type: mutation.reason };
-      const nextStatus = mutation.nextStatus;
+      if (isHistorical && current) return { status: 409 as const, type: "existing_validation" as const };
+      const mutation = isHistorical
+        ? null
+        : validationMutationTarget(
+            action as ValidationAction,
+            (current?.status ?? null) as TermValidationStatus | null,
+          );
+      if (mutation && !mutation.ok) return { status: 409 as const, type: mutation.reason };
+      const nextStatus = isHistorical ? "validated" : mutation!.nextStatus;
       const now = new Date();
       const validatedAt = nextStatus === "validated"
         ? (action === "correct" ? current?.validatedAt ?? null : now)
@@ -220,7 +243,21 @@ export async function POST(req: Request) {
       const validatedByAdminId = nextStatus === "validated"
         ? (action === "correct" ? current?.validatedByAdminId ?? null : ctx.admin.id)
         : null;
-      const nextReason = nextStatus === "validated" ? null : reason;
+      const source = isHistorical
+        ? "physical_id_stamp"
+        : action === "correct" || (current && nextStatus !== "validated")
+          ? current?.source ?? "digital"
+          : "digital";
+      const nextPhysicalValidatedOn = isHistorical
+        ? physicalValidatedOn as string | null
+        : action === "correct" || (current && nextStatus !== "validated")
+          ? current?.physicalValidatedOn ?? null
+          : null;
+      const nextReason = isHistorical || (action === "correct" && current?.source === "physical_id_stamp")
+        ? reason
+        : nextStatus === "validated"
+          ? null
+          : reason;
       const values = {
         status: nextStatus as "validated" | "not_enrolled" | "exempt" | "revoked",
         gradeLevelAtValidation: gradeLevel,
@@ -228,6 +265,8 @@ export async function POST(req: Request) {
         validatedAt,
         validatedByAdminId,
         reason: nextReason,
+        source,
+        physicalValidatedOn: nextPhysicalValidatedOn,
         updatedAt: now,
       };
 
@@ -242,11 +281,13 @@ export async function POST(req: Request) {
         });
       }
 
-      const auditAction = action === "revoked"
-        ? "semester_validation.revoked"
-        : current || action === "correct"
-          ? "semester_validation.changed"
-          : "semester_validation.recorded";
+      const auditAction = isHistorical
+        ? "semester_validation.historical_backfilled"
+        : action === "revoked"
+          ? "semester_validation.revoked"
+          : current || action === "correct"
+            ? "semester_validation.changed"
+            : "semester_validation.recorded";
       await audit({
         adminId: ctx.admin.id,
         action: auditAction,
@@ -259,9 +300,29 @@ export async function POST(req: Request) {
           semester: term.semester,
           previousStatus: previousStatus ?? "not_yet_validated",
           newStatus: nextStatus,
+          previousState: current
+            ? {
+                status: current.status,
+                gradeLevel: current.gradeLevelAtValidation,
+                trackStrand: current.trackStrandAtValidation,
+                source: current.source,
+                physicalValidatedOn: current.physicalValidatedOn,
+                validatedAt: current.validatedAt?.toISOString() ?? null,
+              }
+            : null,
+          newState: {
+            status: nextStatus,
+            gradeLevel,
+            trackStrand: trackStrand || null,
+            source,
+            physicalValidatedOn: nextPhysicalValidatedOn,
+            validatedAt: validatedAt?.toISOString() ?? null,
+          },
           gradeLevel,
           trackStrand: trackStrand || null,
           reason: reason || null,
+          source,
+          physicalValidatedOn: nextPhysicalValidatedOn,
         },
         ip: clientIp(req),
       }, tx);
@@ -278,7 +339,9 @@ export async function POST(req: Request) {
             ? "There is no validation record to correct."
             : result.type === "not_validated"
               ? "Only a currently validated student can be revoked."
-              : "This student is already validated for this term.";
+              : result.type === "existing_validation"
+                ? "A validation record already exists. Use the regular correction workflow; historical entry never overwrites an existing record."
+                : "This student is already validated for this term.";
       return json(409, { ok: false, error: message });
     }
     return json(200, { ok: true });

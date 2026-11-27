@@ -11,14 +11,10 @@ import { audit } from "@/lib/audit";
 import { requireAdminApi } from "@/lib/auth";
 import { formatDateTime, fullName } from "@/lib/format";
 import { clientIp } from "@/lib/request";
+import { csvCell } from "@/lib/csv";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-function csvCell(value: string | number | null): string {
-  const text = value == null ? "" : String(value);
-  return `"${text.replace(/"/g, '""')}"`;
-}
 
 export async function GET(req: Request) {
   const { ctx, error } = await requireAdminApi();
@@ -48,7 +44,8 @@ export async function GET(req: Request) {
 
   const header = [
     "Student name", "Student ID/LRN", "Grade", "Track/strand",
-    "School year", "Semester", "Validation status", "Validation date", "Validated by",
+    "School year", "Semester", "Validation status", "Validation source",
+    "Physical validation date", "Validation reason", "Digital record date", "Recorded by",
   ];
   const lines = [header.map(csvCell).join(",")];
   for (const { application, validation, validatingAdminName } of rows) {
@@ -60,6 +57,9 @@ export async function GET(req: Request) {
       term.schoolYear,
       term.semester === "first" ? "First Semester" : "Second Semester",
       validation?.status ?? "Not yet validated",
+      validation?.source === "physical_id_stamp" ? "Physical ID stamp/sticker" : validation?.source ?? "",
+      validation?.physicalValidatedOn ?? "",
+      validation?.reason ?? "",
       validation?.status === "validated" && validation.validatedAt
         ? formatDateTime(validation.validatedAt)
         : "",

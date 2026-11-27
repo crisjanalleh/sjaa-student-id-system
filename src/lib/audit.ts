@@ -25,6 +25,7 @@ export const AUDIT_ACTIONS = [
   "semester_validation.recorded",
   "semester_validation.changed",
   "semester_validation.revoked",
+  "semester_validation.historical_backfilled",
   "semester_validation.exported",
   "application.deleted",
   "application.claimed",

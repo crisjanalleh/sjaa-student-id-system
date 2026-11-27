@@ -1,22 +1,14 @@
 "use client";
 
-import type { AdminTemplateConfig } from "@/db/schema";
+import type { AdminTemplateConfig, CardValidationSnapshot } from "@/db/schema";
 import type { CSSProperties } from "react";
 import { House, Phone, UserRound } from "lucide-react";
 import SjaaLogo from "@/components/sjaa-logo";
-import { resolveSchoolYear, validationYearsFor } from "@/lib/school-year";
+import type { IdCardData } from "@/lib/id-card-data";
+import { isSeniorHigh, validationGridFor } from "@/lib/id-validation-grid";
+import { resolveSchoolYear } from "@/lib/school-year";
 
-export type IdCardData = {
-  controlNo: string;
-  studentIdNumber: string;
-  fullNameLine: string;
-  gradeLevel: string;
-  trackStrand: string | null;
-  emergencyContactName: string;
-  emergencyContactPhone: string;
-  address: string;
-  studentSignatureDataUrl: string | null;
-};
+export type { IdCardData } from "@/lib/id-card-data";
 
 const MM = 3.7795275591; // CSS px per millimetre at 96dpi
 const LANDSCAPE_SIZE = { width: 85.6, height: 53.98 };
@@ -45,11 +37,6 @@ function SchoolLogo({ className = "" }: { className?: string }) {
 const BLUE = "#1d4f9c";
 const YELLOW = "#f3d533";
 const SERIF = "Cambria, Georgia, 'Times New Roman', serif";
-
-/** Senior High (Grade 11-12) IDs carry two validation years; Junior High IDs carry four. */
-export function isSeniorHigh(gradeLevel: string): boolean {
-  return /^grade\s*(11|12)$/i.test(gradeLevel.trim());
-}
 
 function BottomWave() {
   return (
@@ -104,10 +91,6 @@ function BackArt() {
       </text>
     </svg>
   );
-}
-
-function validationYears(schoolYear: string, count: number): string[] {
-  return validationYearsFor(schoolYear, count);
 }
 
 function CardFront({
@@ -369,11 +352,16 @@ function CardFront({
 function CardBack({
   data,
   template,
+  validations,
+  legacyValidationOutput,
 }: {
   data: IdCardData;
   template: AdminTemplateConfig;
+  validations: readonly CardValidationSnapshot[];
+  legacyValidationOutput: boolean;
 }) {
-  const years = validationYears(template.schoolYear, isSeniorHigh(data.gradeLevel) ? 2 : 4);
+  const { rows } = validationGridFor(template.schoolYear, data.gradeLevel, validations);
+  if (legacyValidationOutput && rows[0]) rows[0].firstSemester = true;
   if (template.orientation === "portrait") {
     return (
       <div
@@ -410,7 +398,7 @@ function CardBack({
           </div>
         )}
         <h3 className="sjaa-validation-title">VALIDATION:</h3>
-        <table className={`sjaa-validation-table ${years.length > 2 ? "is-four-year" : ""}`}>
+        <table className={`sjaa-validation-table ${rows.length > 2 ? "is-four-year" : ""}`}>
           <thead>
             <tr>
               <th />
@@ -419,11 +407,11 @@ function CardBack({
             </tr>
           </thead>
           <tbody>
-            {years.map((year, index) => (
-              <tr key={year}>
-                <th scope="row">{year}</th>
-                <td>{index === 0 && <SchoolLogo />}</td>
-                <td />
+            {rows.map((row) => (
+              <tr key={row.schoolYear}>
+                <th scope="row">{row.label}</th>
+                <td>{row.firstSemester && <SchoolLogo />}</td>
+                <td>{row.secondSemester && <SchoolLogo />}</td>
               </tr>
             ))}
           </tbody>
@@ -549,11 +537,15 @@ export function IdCard({
   template,
   variant,
   photoUrl,
+  validations = [],
+  legacyValidationOutput = false,
 }: {
   data: IdCardData;
   template: AdminTemplateConfig;
   variant: "front" | "back";
   photoUrl?: string | null;
+  validations?: readonly CardValidationSnapshot[];
+  legacyValidationOutput?: boolean;
 }) {
   const portraitTemplate: AdminTemplateConfig =
     template.orientation === "portrait"
@@ -562,7 +554,12 @@ export function IdCard({
   return variant === "front" ? (
     <CardFront data={data} template={portraitTemplate} photoUrl={photoUrl} />
   ) : (
-    <CardBack data={data} template={portraitTemplate} />
+    <CardBack
+      data={data}
+      template={portraitTemplate}
+      validations={validations}
+      legacyValidationOutput={legacyValidationOutput}
+    />
   );
 }
 
@@ -577,6 +574,8 @@ export function ScaledIdCard({
   template: AdminTemplateConfig;
   variant: "front" | "back";
   photoUrl?: string | null;
+  validations?: readonly CardValidationSnapshot[];
+  legacyValidationOutput?: boolean;
 }) {
   const dimensions = PORTRAIT_SIZE;
   const w = dimensions.width * MM * scale;

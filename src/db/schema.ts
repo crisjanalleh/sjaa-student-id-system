@@ -75,6 +75,33 @@ export type CardDesignSettings = {
   photoOffsetY: number;
 };
 
+export type CardValidationSnapshot = {
+  academicTermId: number;
+  schoolYear: string;
+  semester: "first" | "second";
+  status: "validated" | "not_enrolled" | "exempt" | "revoked";
+  source: "digital" | "physical_id_stamp";
+  physicalValidatedOn: string | null;
+};
+
+export type PrintCardSnapshot = {
+  version: 0 | 1;
+  legacyOutput?: true;
+  cardData?: {
+    controlNo: string;
+    studentIdNumber: string;
+    fullNameLine: string;
+    gradeLevel: string;
+    trackStrand: string | null;
+    emergencyContactName: string;
+    emergencyContactPhone: string;
+    address: string;
+    studentSignatureDataUrl: string | null;
+  };
+  photoStorageKey?: string | null;
+  validations?: CardValidationSnapshot[];
+};
+
 export const applicationAccessTokens = mysqlTable(
   "application_access_tokens",
   {
@@ -202,6 +229,8 @@ export const studentTermValidations = mysqlTable(
     validatedAt: datetime("validated_at", { mode: "date", fsp: 3 }),
     validatedByAdminId: int("validated_by_admin_id"),
     reason: text("reason"),
+    source: mysqlEnum("source", ["digital", "physical_id_stamp"]).notNull().default("digital"),
+    physicalValidatedOn: date("physical_validated_on", { mode: "string" }),
     createdAt: datetime("created_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
     updatedAt: datetime("updated_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
   },
@@ -214,6 +243,10 @@ export const studentTermValidations = mysqlTable(
       sql`(${t.status} = 'validated' AND ${t.validatedAt} IS NOT NULL AND ${t.validatedByAdminId} IS NOT NULL)
         OR (${t.status} <> 'validated' AND ${t.validatedAt} IS NULL AND ${t.validatedByAdminId} IS NULL
           AND CHAR_LENGTH(TRIM(${t.reason})) >= 8)`,
+    ),
+    check(
+      "student_term_validations_provenance_check",
+      sql`${t.source} <> 'physical_id_stamp' OR COALESCE(CHAR_LENGTH(TRIM(${t.reason})), 0) >= 8`,
     ),
     foreignKey({
       name: "student_term_validations_application_fk",
@@ -311,6 +344,7 @@ export const printBatchItems = mysqlTable(
     batchId: int("batch_id").notNull(),
     applicationId: int("application_id").notNull(),
     templateVersion: int("template_version").notNull(),
+    cardSnapshot: json("card_snapshot").$type<PrintCardSnapshot>(),
     createdAt: datetime("created_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
   },
   (t) => [

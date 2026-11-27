@@ -1,14 +1,17 @@
-import { and, asc, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { applicationListColumns } from "@/db/columns";import {
+import {
+  academicTerms,
   printBatchItems,
   printBatches,
   studentApplications,
+  studentTermValidations,
 } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
 import { newBatchCode } from "@/lib/crypto";
+import { idCardDataFromApplication } from "@/lib/id-card-data";
 import {
   clientIp,
   readJsonObjectBounded,
@@ -29,7 +32,7 @@ function json(status: number, body: Record<string, unknown>) {
  *  2. lock the rows (SELECT … FOR UPDATE) so two admin sessions cannot print
  *     the same approved record concurrently;
  *  3. re-verify every record is STILL approved inside the lock;
- *  4. capture the template version + configuration snapshot;
+ *  4. capture the template version, card data, and validation snapshots;
  *  5. create the batch + items atomically;
  *  6. leave applications approved until an administrator confirms printing.
  *
@@ -100,7 +103,7 @@ async function withRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
 async function createBatch(ids: number[], adminId: number, ip: string | null) {
   return db.transaction(async (tx) => {
     const rows = await tx
-      .select(applicationListColumns)
+      .select()
       .from(studentApplications)
       .where(and(inArray(studentApplications.id, ids), isNull(studentApplications.deletedAt)))
       .orderBy(asc(studentApplications.id))
@@ -128,6 +131,26 @@ async function createBatch(ids: number[], adminId: number, ip: string | null) {
     }
 
     const template = await getTemplateConfig(tx);
+    const validationRows = await tx
+      .select({
+        applicationId: studentTermValidations.studentApplicationId,
+        academicTermId: academicTerms.id,
+        schoolYear: academicTerms.schoolYear,
+        semester: academicTerms.semester,
+        status: studentTermValidations.status,
+        source: studentTermValidations.source,
+        physicalValidatedOn: studentTermValidations.physicalValidatedOn,
+      })
+      .from(studentTermValidations)
+      .innerJoin(academicTerms, eq(academicTerms.id, studentTermValidations.academicTermId))
+      .where(inArray(studentTermValidations.studentApplicationId, ids));
+    const validationsByApplication = new Map<number, typeof validationRows>();
+    for (const validation of validationRows) {
+      const current = validationsByApplication.get(validation.applicationId) ?? [];
+      current.push(validation);
+      validationsByApplication.set(validation.applicationId, current);
+    }
+
     const batchCode = newBatchCode();
     const batchRows = await tx
       .insert(printBatches)
@@ -147,6 +170,12 @@ async function createBatch(ids: number[], adminId: number, ip: string | null) {
         batchId: batch.id,
         applicationId: r.id,
         templateVersion: template.version,
+        cardSnapshot: {
+          version: 1 as const,
+          cardData: idCardDataFromApplication(r),
+          photoStorageKey: r.photoStorageKey,
+          validations: validationsByApplication.get(r.id) ?? [],
+        },
       })),
     );
 

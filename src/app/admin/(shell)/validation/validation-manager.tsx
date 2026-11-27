@@ -29,6 +29,8 @@ type ValidationRow = {
   validatedAt: string | null;
   validatingAdminName: string | null;
   reason: string | null;
+  source: "digital" | "physical_id_stamp" | null;
+  physicalValidatedOn: string | null;
 };
 
 type Listing = {
@@ -112,6 +114,8 @@ export default function ValidationManager({
   const [actionGrade, setActionGrade] = useState("");
   const [actionStrand, setActionStrand] = useState("");
   const [reason, setReason] = useState("");
+  const [physicalValidatedOn, setPhysicalValidatedOn] = useState("");
+  const [historicalEntry, setHistoricalEntry] = useState(false);
 
   const selectedTerm = useMemo(
     () => terms.find((term) => String(term.id) === termId) ?? null,
@@ -219,21 +223,25 @@ export default function ValidationManager({
     }
   }
 
-  function openAction(row: ValidationRow) {
+  function openAction(row: ValidationRow, historical = false) {
     setActiveRow(row);
     setAction(row.validationStatus === "validated" ? "correct" : "validated");
     setActionGrade(row.gradeLevel);
     setActionStrand(row.trackStrand ?? "");
     setReason("");
+    setPhysicalValidatedOn("");
+    setHistoricalEntry(historical);
     setError("");
   }
 
   async function saveAction(event: FormEvent) {
     event.preventDefault();
     if (!activeRow || !selectedTerm || busy) return;
-    const approved = action === "validated";
+    const approved = historicalEntry || action === "validated";
     if (!window.confirm(
-      `${action === "correct" ? "Correct" : "Record"} ${studentName(activeRow)} for ${SEMESTER_LABEL[selectedTerm.semester]} ${selectedTerm.schoolYear} as ${action === "correct" ? "a corrected term snapshot" : action.replace("_", " ")}?`,
+      historicalEntry
+        ? `Record a historical validation for ${studentName(activeRow)} for ${SEMESTER_LABEL[selectedTerm.semester]} ${selectedTerm.schoolYear}, based on a physical ID stamp/sticker?`
+        : `${action === "correct" ? "Correct" : "Record"} ${studentName(activeRow)} for ${SEMESTER_LABEL[selectedTerm.semester]} ${selectedTerm.schoolYear} as ${action === "correct" ? "a corrected term snapshot" : action.replace("_", " ")}?`,
     )) return;
     setBusy(true);
     setError("");
@@ -245,10 +253,11 @@ export default function ValidationManager({
         body: JSON.stringify({
           termId: selectedTerm.id,
           applicationId: activeRow.id,
-          action,
+          action: historicalEntry ? "historical_validated" : action,
           gradeLevel: actionGrade,
           trackStrand: actionStrand,
           reason: reason.trim(),
+          physicalValidatedOn: physicalValidatedOn || null,
         }),
       });
       const data = await response.json() as { ok?: boolean; error?: string };
@@ -327,7 +336,7 @@ export default function ValidationManager({
             </button>
           )}
           {selectedTerm?.status === "closed" && (
-            <p className="text-muted mt-3 text-xs">Closed terms are read-only and remain available for reports.</p>
+            <p className="text-muted mt-3 text-xs">Closed terms cannot receive ordinary changes. Use Historical Validation Entry only when verifying a physical ID stamp/sticker.</p>
           )}
         </div>
 
@@ -445,6 +454,11 @@ export default function ValidationManager({
                             {STATUS_LABEL[row.validationStatus]}
                           </span>
                           {row.reason && <p className="text-muted mt-1 max-w-48 truncate" title={row.reason}>{row.reason}</p>}
+                          {row.source === "physical_id_stamp" && (
+                            <p className="mt-1 text-[10px] font-semibold text-[var(--academic-blue)]">
+                              Historical physical ID stamp/sticker{row.physicalValidatedOn ? ` · original date ${row.physicalValidatedOn}` : " · original date unknown"}
+                            </p>
+                          )}
                         </td>
                         <td className="px-3 py-3">
                           {row.validationStatus === "validated" ? (
@@ -455,9 +469,20 @@ export default function ValidationManager({
                           ) : "—"}
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <button type="button" className="btn btn-outline btn-sm" disabled={selectedTerm.status !== "open"} onClick={() => openAction(row)}>
-                            <BadgeCheck className="h-4 w-4" aria-hidden /> Update
-                          </button>
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            <button type="button" className="btn btn-outline btn-sm" disabled={selectedTerm.status !== "open"} onClick={() => openAction(row)}>
+                              <BadgeCheck className="h-4 w-4" aria-hidden /> Update
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={row.validationStatus !== "not_yet_validated"}
+                              onClick={() => openAction(row, true)}
+                              title={row.validationStatus !== "not_yet_validated" ? "An existing record must be corrected through Update." : undefined}
+                            >
+                              Historical Validation Entry
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -489,13 +514,20 @@ export default function ValidationManager({
           <form className="modal-panel space-y-4 p-5" onSubmit={saveAction}>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 id="validation-action-title" className="text-base font-bold">Update semester record</h2>
+                <h2 id="validation-action-title" className="text-base font-bold">
+                  {historicalEntry ? "Historical Validation Entry" : "Update semester record"}
+                </h2>
                 <p className="text-muted mt-1 text-xs">{studentName(activeRow)} · {activeRow.studentIdNumber}</p>
                 <p className="mt-1 text-xs font-semibold">{selectedTerm.schoolYear} · {SEMESTER_LABEL[selectedTerm.semester]}</p>
               </div>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveRow(null)} aria-label="Close"><X className="h-4 w-4" aria-hidden /></button>
             </div>
-            <div>
+            {historicalEntry && (
+              <p className="rounded-md border px-3 py-2 text-xs leading-relaxed" style={{ borderColor: "var(--line)" }}>
+                Historical record — verified against a physical ID stamp/sticker. This creates a new digital record and does not change other semesters.
+              </p>
+            )}
+            {!historicalEntry && <div>
               <label className="lbl" htmlFor="validation_action">Action</label>
               <SelectField id="validation_action" className="inp" value={action} onChange={(event) => setAction(event.target.value)}>
                 {activeRow.validationStatus !== "validated" && <option value="validated">Validated (official enrollment confirmed)</option>}
@@ -504,7 +536,20 @@ export default function ValidationManager({
                 {activeRow.validationStatus === "validated" && <option value="revoked">Revoke validation</option>}
                 {activeRow.validationStatus !== "not_yet_validated" && <option value="correct">Correct grade/strand snapshot</option>}
               </SelectField>
-            </div>
+            </div>}
+            {historicalEntry && (
+              <div>
+                <label className="lbl" htmlFor="physical_validation_date">Original physical validation date (optional)</label>
+                <input
+                  id="physical_validation_date"
+                  className="inp"
+                  type="date"
+                  value={physicalValidatedOn}
+                  onChange={(event) => setPhysicalValidatedOn(event.target.value)}
+                />
+                <p className="text-muted mt-1 text-xs">Leave blank if the original date is unknown. The digital record will use today&apos;s actual entry time.</p>
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="lbl" htmlFor="validation_grade">Grade for this term</label>
@@ -520,19 +565,21 @@ export default function ValidationManager({
                 </SelectField>
               </div>
             </div>
-            {action !== "validated" && (
+            {(historicalEntry || action !== "validated") && (
               <div>
-                <label className="lbl" htmlFor="validation_reason">Reason (required)</label>
-                <textarea id="validation_reason" className="inp" rows={3} minLength={8} maxLength={500} required value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Record the official basis for this change." />
+                <label className="lbl" htmlFor="validation_reason">{historicalEntry ? "Verification note (required)" : "Reason (required)"}</label>
+                <textarea id="validation_reason" className="inp" rows={3} minLength={8} maxLength={500} required value={reason} onChange={(event) => setReason(event.target.value)} placeholder={historicalEntry ? "Describe how the physical ID stamp/sticker was verified." : "Record the official basis for this change."} />
               </div>
             )}
             <p className="rounded-md border px-3 py-2 text-xs leading-relaxed" style={{ borderColor: "var(--line)" }}>
-              Confirm that the school&apos;s official enrollment record was checked. This action does not change the student&apos;s ID application status.
+              {historicalEntry
+                ? "Confirm that a human administrator verified this physical ID stamp/sticker. No other semester is inferred or changed."
+                : "Confirm that the school's official enrollment record was checked. This action does not change the student's ID application status."}
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" className="btn btn-outline" onClick={() => setActiveRow(null)} disabled={busy}>Cancel</button>
-              <button type="submit" className="btn btn-primary" disabled={busy || (action !== "validated" && reason.trim().length < 8)}>
-                {busy ? "Saving…" : "Confirm update"}
+              <button type="submit" className="btn btn-primary" disabled={busy || ((historicalEntry || action !== "validated") && reason.trim().length < 8)}>
+                {busy ? "Saving…" : historicalEntry ? "Confirm historical entry" : "Confirm update"}
               </button>
             </div>
           </form>

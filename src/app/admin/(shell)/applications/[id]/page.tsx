@@ -15,6 +15,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/db";
 import {
+  academicTerms,
   adminUsers,
   applicationChangeHistory,
   auditLogs,
@@ -22,12 +23,17 @@ import {
   printBatchItems,
   printBatches,
   studentApplications,
+  studentTermValidations,
 } from "@/db/schema";
 import StatusBadge from "@/components/status-badge";
+import { ScaledIdCard } from "@/components/id-card";
 import { getAdminContext } from "@/lib/auth";
 import { friendlyDeliveryError } from "@/lib/delivery-error";
 import { auditActionLabel, auditDetails } from "@/lib/audit-presentation";
 import { formatDateTime, fullName, maskEmail } from "@/lib/format";
+import { idCardDataFromApplication } from "@/lib/id-card-data";
+import { validationGridFor } from "@/lib/id-validation-grid";
+import { getTemplateConfig, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
 import ApplicationActions from "./application-actions";
 import EditDetailsForm from "./edit-form";
 
@@ -56,6 +62,23 @@ export default async function ApplicationDetailPage({
   const row = rows[0];
   if (!row) notFound();
   const app = row.app;
+  const [templateRow, validationRows] = await Promise.all([
+    getTemplateConfig(),
+    db.select({
+      academicTermId: academicTerms.id,
+      schoolYear: academicTerms.schoolYear,
+      semester: academicTerms.semester,
+      status: studentTermValidations.status,
+      source: studentTermValidations.source,
+      physicalValidatedOn: studentTermValidations.physicalValidatedOn,
+    })
+      .from(studentTermValidations)
+      .innerJoin(academicTerms, eq(academicTerms.id, studentTermValidations.academicTermId))
+      .where(eq(studentTermValidations.studentApplicationId, app.id)),
+  ]);
+  const template = normalizeTemplateSnapshot(templateSnapshot(templateRow));
+  const cardData = idCardDataFromApplication(app);
+  const validationGrid = validationGridFor(template.schoolYear, app.gradeLevel, validationRows);
   const claimAdminRows = app.claimedByAdminId
     ? await db
         .select({ fullName: adminUsers.fullName })
@@ -216,6 +239,36 @@ export default async function ApplicationDetailPage({
                 </div>
               </div>
             )}
+            </div>
+          </section>
+
+          <section className="card overflow-hidden">
+            <h2 className="border-b px-4 py-3 text-sm font-bold" style={{ borderColor: "var(--line)" }}>
+              Current ID Preview
+            </h2>
+            <p className="text-muted px-4 pt-3 text-xs">
+              Uses the active template and current digital semester records. Historical print batches keep their saved snapshots.
+            </p>
+            {validationGrid.outOfRange.length > 0 && (
+              <p className="mx-4 mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800" role="status">
+                {validationGrid.outOfRange.length} validation record{validationGrid.outOfRange.length === 1 ? "" : "s"} fall outside the school-year rows shown on this card.
+              </p>
+            )}
+            <div className="flex flex-wrap justify-center gap-6 p-4">
+              <ScaledIdCard
+                scale={1.25}
+                variant="front"
+                data={cardData}
+                template={template}
+                photoUrl={app.photoStorageKey ? `/api/admin/applications/${app.id}/photo` : null}
+              />
+              <ScaledIdCard
+                scale={1.25}
+                variant="back"
+                data={cardData}
+                template={template}
+                validations={validationRows}
+              />
             </div>
           </section>
         </div>

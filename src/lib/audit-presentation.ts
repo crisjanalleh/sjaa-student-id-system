@@ -31,6 +31,7 @@ const PRESENTATION: Record<string, AuditPresentation> = {
   "semester_validation.recorded": { label: "Semester validation recorded", tone: "claimed" },
   "semester_validation.changed": { label: "Semester validation changed", tone: "printed" },
   "semester_validation.revoked": { label: "Semester validation revoked", tone: "rejected" },
+  "semester_validation.historical_backfilled": { label: "Historical physical-ID validation recorded", tone: "claimed" },
   "semester_validation.exported": { label: "Semester validation report exported", tone: "neutral" },
   "application.deleted": { label: "Application archived", tone: "rejected" },
   "application.claimed": { label: "ID card claimed", tone: "claimed" },
@@ -125,11 +126,16 @@ export function auditDetails(action: string, metadata: AuditMetadata): string {
     case "semester_validation.recorded":
     case "semester_validation.changed":
     case "semester_validation.revoked":
+    case "semester_validation.historical_backfilled":
       return [
         textValue(metadata, "code"),
         textValue(metadata, "schoolYear"),
         textValue(metadata, "semester"),
         textValue(metadata, "newStatus"),
+        action === "semester_validation.historical_backfilled" && "Physical ID stamp/sticker",
+        action === "semester_validation.historical_backfilled" &&
+          textValue(metadata, "physicalValidatedOn") &&
+          `Physical date: ${textValue(metadata, "physicalValidatedOn")}`,
         reason && `Reason: ${reason}`,
       ].filter(Boolean).join(" · ");
     case "semester_validation.exported":
