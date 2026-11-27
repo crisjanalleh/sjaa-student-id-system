@@ -24,6 +24,11 @@ have accounts or sign in.
   signature captured for the front of the ID.
 - Administrator login and profile editing, application review, rejection, office photo replacement,
   and claiming workflow.
+- Administrator-only semester validation registers for explicitly opened school
+  terms, with term-specific grade/strand snapshots, audit history, and restricted
+  CSV reports.
+- Reason-required administrator identity and photo corrections before print
+  reservation; approved corrections return to Pending for fresh review.
 - Editable, portrait-only CR80 ID cards styled from the supplied school
   reference: front portrait/LRN/student signature and reverse emergency
   contacts, school-year validation grid, and principal signature.
@@ -253,6 +258,27 @@ It adds a nullable signature column without changing existing applications.
 New submissions require a drawn signature, which is normalized as a transparent
 PNG and stored with the private application record.
 
+For existing installations adding semester validation and append-only
+administrator correction history, run this additive migration before
+restarting:
+
+```powershell
+npm run db:migrate
+```
+
+The migration creates `academic_terms`, `student_term_validations`, and
+`application_change_history`. Existing student applications, print batches,
+template snapshots, and photos are not rewritten. Terms start in Draft and must
+be explicitly opened by an administrator. The **Semester Validation** page
+shows eligible approved/printed/claimed students and can export a term CSV.
+Identity/photo changes require an administrator reason and are blocked after
+print-batch reservation, printing, or claiming.
+
+The template page continues to use its existing settings and renderer. Import
+of Canva/Figma-exported front/back artwork and free field-layout editing are
+not included in this release; native Canva/Figma project-file import is also
+not supported.
+
 Administrators can access their profile, theme toggle, and sign-out controls
 from the floating **Workspace** menu. Student application forms follow the
 student device&rsquo;s light/dark preference and remain responsive on mobile.
@@ -462,6 +488,7 @@ submission confirmation that highlights the application control number.
 npm run dev          # local development server
 npm run typecheck    # TypeScript validation
 npm run lint         # ESLint
+npm run test:validation # focused semester validation rules
 npm run build        # optimized production build
 npm run start        # serve a production build
 npm run test:email -- your-address@example.com

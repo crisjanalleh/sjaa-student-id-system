@@ -16,6 +16,7 @@ import { notFound } from "next/navigation";
 import { db } from "@/db";
 import {
   adminUsers,
+  applicationChangeHistory,
   auditLogs,
   notificationLogs,
   printBatchItems,
@@ -90,6 +91,14 @@ export default async function ApplicationDetailPage({
     .where(eq(notificationLogs.applicationId, app.id))
     .orderBy(desc(notificationLogs.createdAt))
     .limit(20);
+  const correctionRows = await db
+    .select({ change: applicationChangeHistory, admin: adminUsers })
+    .from(applicationChangeHistory)
+    .leftJoin(adminUsers, eq(adminUsers.id, applicationChangeHistory.adminUserId))
+    .where(eq(applicationChangeHistory.studentApplicationId, app.id))
+    .orderBy(desc(applicationChangeHistory.createdAt))
+    .limit(50);
+  const corrections = correctionRows.reverse();
 
   const info = (label: string, value: React.ReactNode, wide = false) => (
     <div className={`rounded-xl border border-[var(--line)] bg-[var(--bg)]/50 px-3.5 py-2.5 ${wide ? "sm:col-span-2" : ""}`}>
@@ -144,6 +153,10 @@ export default async function ApplicationDetailPage({
         studentIdNumber={app.studentIdNumber}
         batchQueued={batchQueued}
         batchCode={batchRows[0]?.batchCode ?? null}
+        canCorrectPhoto={
+          (app.status === "pending" || app.status === "rejected" || app.status === "approved")
+          && batchRows.length === 0
+        }
       />
 
       <div className="grid gap-5 lg:grid-cols-5">
@@ -253,10 +266,11 @@ export default async function ApplicationDetailPage({
             </div>
           </section>
 
-          {(app.status === "pending" || app.status === "rejected") && (
+          {(app.status === "pending" || app.status === "rejected" || (app.status === "approved" && !batchRows[0])) && (
             <EditDetailsForm
               id={app.id}
               csrfToken={ctx.csrfToken}
+              status={app.status}
               initial={{
                 studentIdNumber: app.studentIdNumber,
                 firstName: app.firstName,
@@ -273,6 +287,36 @@ export default async function ApplicationDetailPage({
               }}
             />
           )}
+
+          <section className="card">
+            <h2 className="border-b px-4 py-3 text-sm font-bold" style={{ borderColor: "var(--line)" }}>
+              Identity Correction History
+            </h2>
+            {corrections.length === 0 ? (
+              <p className="text-muted px-4 py-5 text-xs">No administrator corrections have been recorded.</p>
+            ) : (
+              <ol className="divide-y" style={{ borderColor: "var(--line)" }}>
+                {corrections.map(({ change, admin }) => {
+                  const changedFields = change.changeType === "photo"
+                    ? ["Student photo"]
+                    : Object.keys(change.afterDataJson)
+                      .map((key) => key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`));
+                  return (
+                    <li key={change.id} className="px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold">{change.changeType === "photo" ? "Photo replaced" : "Details corrected"}</p>
+                        <p className="text-muted text-[11px]">{admin?.fullName ?? "Administrator"} · {formatDateTime(change.createdAt)}</p>
+                      </div>
+                      <p className="text-muted mt-1 text-[11px]">
+                        Changed: {changedFields.length ? changedFields.join(", ") : "record"}
+                      </p>
+                      <p className="mt-1 break-words text-xs leading-relaxed">{change.reason}</p>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </section>
 
           <section className="card">
             <h2 className="border-b px-4 py-3 text-sm font-bold" style={{ borderColor: "var(--line)" }}>

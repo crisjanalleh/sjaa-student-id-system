@@ -1,10 +1,18 @@
 import { and, eq, isNull } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { studentApplications } from "@/db/schema";
+import {
+  applicationChangeHistory,
+  printBatchItems,
+  printBatches,
+  studentApplications,
+  type StudentApplication,
+} from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
 import { PhotoError, deletePhoto, processStudentPhoto, readPhoto } from "@/lib/photos";
+import { cleanText } from "@/lib/validate";
 import {
   clientIp,
   readFormDataBounded,
@@ -17,6 +25,11 @@ export const dynamic = "force-dynamic";
 function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status });
 }
+
+type PhotoCorrectionResult =
+  | { status: 404 }
+  | { status: 409; currentStatus: string; batchCode: string | null }
+  | { status: 200; app: StudentApplication; newStatus: "pending" };
 
 /**
  * Authenticated photo stream. Photos live outside the public web root under
@@ -74,9 +87,8 @@ export async function GET(
 }
 
 /**
- * Admin office replacement upload. Hard rule from the workflow: only a
- * REJECTED application may receive a replacement, and replacing returns it
- * to PENDING for re-review — never directly to approved.
+ * Administrator photo correction is permitted before print reservation only.
+ * The replacement always returns the record to Pending for fresh review.
  */
 export async function PUT(
   req: Request,
@@ -100,6 +112,10 @@ export async function PUT(
     return json(400, { ok: false, error: "Malformed request." });
   }
   const photo = formData.get("photo");
+  const reason = cleanText(formData.get("reason"));
+  if (reason.length < 8 || reason.length > 500) {
+    return json(422, { ok: false, error: "A correction reason of 8 to 500 characters is required." });
+  }
   if (!(photo instanceof File) || photo.size === 0) {
     return json(422, { ok: false, error: "A replacement photo file is required." });
   }
@@ -117,57 +133,116 @@ export async function PUT(
   }
 
   const ip = clientIp(req);
-  const result = await db.transaction(async (tx) => {
-    const rows = await tx
-      .select()
-      .from(studentApplications)
-      .where(and(eq(studentApplications.id, id), isNull(studentApplications.deletedAt)))
-      .for("update")
-      .limit(1);
-    const app = rows[0];
-    if (!app) return { status: 404 as const };
-    if (app.status !== "rejected") return { status: 409 as const, app };
+  let result: PhotoCorrectionResult;
+  try {
+    result = await db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(studentApplications)
+        .where(and(eq(studentApplications.id, id), isNull(studentApplications.deletedAt)))
+        .for("update")
+        .limit(1);
+      const app = rows[0];
+      if (!app) return { status: 404 as const };
 
-    await tx
-      .update(studentApplications)
-      .set({
-        photoStorageKey: processed.storageKey,
-        status: "pending",
-        rejectionReason: null,
-        reviewedAt: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(studentApplications.id, id));
+      const batches = await tx.select({ batchCode: printBatches.batchCode })
+        .from(printBatchItems)
+        .innerJoin(printBatches, eq(printBatches.id, printBatchItems.batchId))
+        .where(eq(printBatchItems.applicationId, id))
+        .limit(1);
+      if (batches.length) return { status: 409 as const, currentStatus: app.status, batchCode: batches[0].batchCode };
+      if (!["pending", "rejected", "approved"].includes(app.status)) {
+        return { status: 409 as const, currentStatus: app.status, batchCode: null };
+      }
 
-    await audit(
-      {
+      const newBytes = await readPhoto(processed.storageKey);
+      const newHash = createHash("sha256").update(newBytes).digest("hex");
+      let oldHash: string | null = null;
+      if (app.photoStorageKey) {
+        try {
+          oldHash = createHash("sha256").update(await readPhoto(app.photoStorageKey)).digest("hex");
+        } catch (readError) {
+          if (!(typeof readError === "object" && readError !== null && "code" in readError && readError.code === "ENOENT")) {
+            throw readError;
+          }
+        }
+      }
+
+      await tx.update(studentApplications)
+        .set({
+          photoStorageKey: processed.storageKey,
+          status: "pending",
+          rejectionReason: null,
+          reviewedByAdminId: null,
+          reviewedAt: null,
+          approvedAt: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(studentApplications.id, id));
+      await tx.insert(applicationChangeHistory).values({
+        studentApplicationId: app.id,
+        adminUserId: ctx.admin.id,
+        changeType: "photo",
+        reason,
+        beforeDataJson: { photoSha256: oldHash },
+        afterDataJson: { photoSha256: newHash, byteSize: newBytes.length },
+      });
+      await audit({
         adminId: ctx.admin.id,
         action: "application.photo_replaced",
         entityType: "application",
         entityId: app.id,
         metadata: {
           code: app.applicationCode,
-          previousReason: (app.rejectionReason || "").slice(0, 160),
+          reason,
+          previousStatus: app.status,
+          newStatus: "pending",
+          previousPhotoSha256: oldHash,
+          photoSha256: newHash,
         },
         ip,
-      },
-      tx,
-    );
-    return { status: 200 as const, app };
-  }).catch(async (err: unknown) => {
-    await deletePhoto(processed.storageKey);
-    throw err;
-  });
+      }, tx);
+      return { status: 200 as const, app, newStatus: "pending" as const };
+    });
+  } catch (err) {
+    let cleanupFailed = false;
+    try {
+      await deletePhoto(processed.storageKey);
+    } catch (cleanupError) {
+      cleanupFailed = true;
+      console.error("New student photo cleanup failed after correction error:", cleanupError instanceof Error ? cleanupError.message : cleanupError);
+    }
+    console.error("Student photo correction transaction failed:", err instanceof Error ? err.message : err);
+    return json(500, {
+      ok: false,
+      error: cleanupFailed
+        ? "The correction was not saved and the uploaded image could not be cleaned up. Contact the system administrator."
+        : "The correction could not be saved. No application changes were committed; please try again.",
+    });
+  }
+
+  async function cleanupNewPhoto(): Promise<string | null> {
+    try {
+      await deletePhoto(processed.storageKey);
+      return null;
+    } catch (cleanupError) {
+      console.error("Uncommitted student photo cleanup failed:", cleanupError instanceof Error ? cleanupError.message : cleanupError);
+      return " The uncommitted upload could not be removed; contact the system administrator.";
+    }
+  }
 
   if (result.status === 404) {
-    await deletePhoto(processed.storageKey);
-    return json(404, { ok: false, error: "Application not found." });
+    const cleanupWarning = await cleanupNewPhoto();
+    return json(404, { ok: false, error: `Application not found.${cleanupWarning || ""}` });
   }
   if (result.status === 409) {
-    await deletePhoto(processed.storageKey);
+    const cleanupWarning = await cleanupNewPhoto();
+    const explanation = result.batchCode
+      ? `This application is already reserved in print batch ${result.batchCode}.`
+      : `Photos cannot be corrected for a record with status "${result.currentStatus}".`;
     return json(409, {
       ok: false,
-      error: `Replacement photos are only accepted for rejected applications (current status: ${result.app?.status}).`,
+      error: `${explanation}${cleanupWarning || ""}`,
     });
   }
 
@@ -182,5 +257,5 @@ export async function PUT(
     );
     warning = "The replacement was saved, but the previous photo could not be removed. Contact the system administrator.";
   }
-  return json(200, { ok: true, status: "pending", warning });
+  return json(200, { ok: true, status: result.newStatus, warning });
 }

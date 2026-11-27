@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
+  date,
   datetime,
   foreignKey,
   index,
@@ -159,6 +161,101 @@ export const studentApplications = mysqlTable(
     foreignKey({
       name: "student_apps_claimed_admin_fk",
       columns: [t.claimedByAdminId],
+      foreignColumns: [adminUsers.id],
+    }).onDelete("set null"),
+  ],
+);
+
+export const academicTerms = mysqlTable(
+  "academic_terms",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    schoolYear: varchar("school_year", { length: 9 }).notNull(),
+    semester: mysqlEnum("semester", ["first", "second"]).notNull(),
+    status: mysqlEnum("status", ["draft", "open", "closed"]).notNull().default("draft"),
+    startsOn: date("starts_on", { mode: "string" }),
+    endsOn: date("ends_on", { mode: "string" }),
+    createdByAdminId: int("created_by_admin_id"),
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
+    updatedAt: datetime("updated_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
+  },
+  (t) => [
+    uniqueIndex("academic_terms_year_semester_uq").on(t.schoolYear, t.semester),
+    index("academic_terms_year_status_idx").on(t.schoolYear, t.status),
+    foreignKey({
+      name: "academic_terms_admin_fk",
+      columns: [t.createdByAdminId],
+      foreignColumns: [adminUsers.id],
+    }).onDelete("set null"),
+  ],
+);
+
+export const studentTermValidations = mysqlTable(
+  "student_term_validations",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    studentApplicationId: int("student_application_id").notNull(),
+    academicTermId: int("academic_term_id").notNull(),
+    status: mysqlEnum("status", ["validated", "not_enrolled", "exempt", "revoked"]).notNull(),
+    gradeLevelAtValidation: varchar("grade_level_at_validation", { length: 40 }).notNull(),
+    trackStrandAtValidation: varchar("track_strand_at_validation", { length: 120 }),
+    validatedAt: datetime("validated_at", { mode: "date", fsp: 3 }),
+    validatedByAdminId: int("validated_by_admin_id"),
+    reason: text("reason"),
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
+    updatedAt: datetime("updated_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
+  },
+  (t) => [
+    uniqueIndex("student_term_validations_app_term_uq").on(t.studentApplicationId, t.academicTermId),
+    index("student_term_validations_term_status_idx").on(t.academicTermId, t.status),
+    index("student_term_validations_application_idx").on(t.studentApplicationId),
+    check(
+      "student_term_validations_state_check",
+      sql`(${t.status} = 'validated' AND ${t.validatedAt} IS NOT NULL AND ${t.validatedByAdminId} IS NOT NULL)
+        OR (${t.status} <> 'validated' AND ${t.validatedAt} IS NULL AND ${t.validatedByAdminId} IS NULL
+          AND CHAR_LENGTH(TRIM(${t.reason})) >= 8)`,
+    ),
+    foreignKey({
+      name: "student_term_validations_application_fk",
+      columns: [t.studentApplicationId],
+      foreignColumns: [studentApplications.id],
+    }),
+    foreignKey({
+      name: "student_term_validations_term_fk",
+      columns: [t.academicTermId],
+      foreignColumns: [academicTerms.id],
+    }),
+    foreignKey({
+      name: "student_term_validations_admin_fk",
+      columns: [t.validatedByAdminId],
+      foreignColumns: [adminUsers.id],
+    }),
+  ],
+);
+
+export const applicationChangeHistory = mysqlTable(
+  "application_change_history",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    studentApplicationId: int("student_application_id").notNull(),
+    adminUserId: int("admin_user_id"),
+    changeType: mysqlEnum("change_type", ["details", "photo"]).notNull(),
+    reason: varchar("reason", { length: 500 }).notNull(),
+    beforeDataJson: json("before_data_json").$type<Record<string, unknown>>().notNull(),
+    afterDataJson: json("after_data_json").$type<Record<string, unknown>>().notNull(),
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
+  },
+  (t) => [
+    index("application_change_history_app_created_idx").on(t.studentApplicationId, t.createdAt),
+    check("application_change_history_reason_check", sql`CHAR_LENGTH(TRIM(${t.reason})) >= 8`),
+    foreignKey({
+      name: "application_change_history_application_fk",
+      columns: [t.studentApplicationId],
+      foreignColumns: [studentApplications.id],
+    }),
+    foreignKey({
+      name: "application_change_history_admin_fk",
+      columns: [t.adminUserId],
       foreignColumns: [adminUsers.id],
     }).onDelete("set null"),
   ],

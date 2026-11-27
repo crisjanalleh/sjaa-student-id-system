@@ -1,7 +1,12 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { printBatchItems, studentApplications } from "@/db/schema";
+import {
+  applicationChangeHistory,
+  printBatchItems,
+  printBatches,
+  studentApplications,
+} from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
 import {
@@ -9,7 +14,7 @@ import {
   readJsonObjectBounded,
   RequestBodyTooLargeError,
 } from "@/lib/request";
-import { hasErrors, validateApplicationFields } from "@/lib/validate";
+import { cleanText, hasErrors, validateApplicationFields } from "@/lib/validate";
 import { isDuplicateEntry } from "@/lib/db-errors";
 
 export const runtime = "nodejs";
@@ -19,7 +24,7 @@ function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status });
 }
 
-/** Edit details — allowed only while the record is pending or rejected. */
+/** Administrator correction — permitted only before a record enters a print batch. */
 export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -47,6 +52,10 @@ export async function PATCH(
   if (hasErrors(errors)) {
     return json(422, { ok: false, error: "Please correct the highlighted fields.", errors });
   }
+  const reason = cleanText(body.reason);
+  if (reason.length < 8 || reason.length > 500) {
+    return json(422, { ok: false, error: "A correction reason of 8 to 500 characters is required." });
+  }
 
   const ip = clientIp(req);
   try {
@@ -59,46 +68,95 @@ export async function PATCH(
         .limit(1);
       const app = rows[0];
       if (!app) return { status: 404 as const };
-      if (app.status !== "pending" && app.status !== "rejected") {
-        return { status: 409 as const, currentStatus: app.status };
+      if (app.status !== "pending" && app.status !== "rejected" && app.status !== "approved") {
+        return { status: 409 as const, currentStatus: app.status, batchCode: null };
       }
 
+      const batchRows = await tx
+        .select({ batchCode: printBatches.batchCode })
+        .from(printBatchItems)
+        .innerJoin(printBatches, eq(printBatches.id, printBatchItems.batchId))
+        .where(eq(printBatchItems.applicationId, id))
+        .limit(1);
+      if (batchRows.length > 0) {
+        return { status: 409 as const, currentStatus: app.status, batchCode: batchRows[0].batchCode };
+      }
+
+      const mutable = {
+        studentIdNumber: values.studentIdNumber,
+        firstName: values.firstName,
+        middleName: values.middleName,
+        lastName: values.lastName,
+        suffix: values.suffix,
+        address: values.address,
+        gradeLevel: values.gradeLevel,
+        trackStrand: values.trackStrand,
+        email: values.email,
+        contactNumber: values.contactNumber,
+        emergencyContactName: values.emergencyContactName,
+        emergencyContactPhone: values.emergencyContactPhone,
+      };
+      const before: Record<string, unknown> = {};
+      const after: Record<string, unknown> = {};
+      for (const [key, nextValue] of Object.entries(mutable)) {
+        const previousValue = app[key as keyof typeof mutable];
+        if (previousValue !== nextValue) {
+          before[key] = previousValue;
+          after[key] = nextValue;
+        }
+      }
+      if (Object.keys(after).length === 0) return { status: 422 as const };
+
+      const nextStatus = app.status === "approved" ? "pending" : app.status;
       await tx
         .update(studentApplications)
         .set({
-          studentIdNumber: values.studentIdNumber,
-          firstName: values.firstName,
-          middleName: values.middleName,
-          lastName: values.lastName,
-          suffix: values.suffix,
-          address: values.address,
-          gradeLevel: values.gradeLevel,
-          trackStrand: values.trackStrand,
-          email: values.email,
-          contactNumber: values.contactNumber,
-          emergencyContactName: values.emergencyContactName,
-          emergencyContactPhone: values.emergencyContactPhone,
+          ...mutable,
+          status: nextStatus,
+          ...(app.status === "approved"
+            ? { reviewedByAdminId: null, reviewedAt: null, approvedAt: null, rejectionReason: null }
+            : {}),
           updatedAt: new Date(),
         })
         .where(eq(studentApplications.id, id));
 
+      await tx.insert(applicationChangeHistory).values({
+        studentApplicationId: id,
+        adminUserId: ctx.admin.id,
+        changeType: "details",
+        reason,
+        beforeDataJson: before,
+        afterDataJson: after,
+      });
       await audit({
         adminId: ctx.admin.id,
-        action: "application.edited",
+        action: "application.corrected",
         entityType: "application",
         entityId: id,
-        metadata: { code: app.applicationCode },
+        metadata: {
+          code: app.applicationCode,
+          reason,
+          fieldsChanged: Object.keys(after),
+          before,
+          after,
+          previousStatus: app.status,
+          newStatus: nextStatus,
+        },
         ip,
       }, tx);
-      return { status: 200 as const };
+      return { status: 200 as const, newStatus: nextStatus };
     });
     if (result.status === 404) return json(404, { ok: false, error: "Application not found." });
+    if (result.status === 422) return json(422, { ok: false, error: "No application details were changed." });
     if (result.status === 409) {
+      const explanation = result.batchCode
+        ? `This application is already reserved in print batch ${result.batchCode}; its identity cannot be changed.`
+        : `Records with status "${result.currentStatus}" can no longer be corrected.`;
       return json(409, {
-        ok: false,
-        error: `Records with status "${result.currentStatus}" can no longer be edited.`,
+        ok: false, error: explanation,
       });
     }
+    return json(200, { ok: true, status: result.newStatus });
   } catch (err) {
     if (isDuplicateEntry(err)) {
       return json(409, {
@@ -109,7 +167,6 @@ export async function PATCH(
     throw err;
   }
 
-  return json(200, { ok: true });
 }
 
 /** Soft delete — claimed records are protected; audit history is preserved. */

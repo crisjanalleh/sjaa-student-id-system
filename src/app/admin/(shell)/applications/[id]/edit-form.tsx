@@ -12,10 +12,12 @@ export default function EditDetailsForm({
   id,
   csrfToken,
   initial,
+  status,
 }: {
   id: number;
   csrfToken: string;
   initial: Initial;
+  status: string;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -23,6 +25,7 @@ export default function EditDetailsForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState("");
 
   const isShs = values.gradeLevel === "Grade 11" || values.gradeLevel === "Grade 12";
   const set = (k: string) => (e: { target: { value: string } }) => {
@@ -42,16 +45,21 @@ export default function EditDetailsForm({
     setErrors({});
     setServerError("");
     try {
+      if (status === "approved" && !window.confirm("Saving this correction will return the approved application to Pending for a fresh review. Continue?")) {
+        setBusy(false);
+        return;
+      }
       const res = await fetch(`/api/admin/applications/${id}`, {
         method: "PATCH",
         headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
-        body: JSON.stringify(values),
+        body: JSON.stringify({ ...values, reason }),
       });
       const data = (await res.json().catch(() => null)) as
         | { ok?: boolean; error?: string; errors?: Record<string, string> }
         | null;
       if (res.ok && data?.ok) {
         setOpen(false);
+        setReason("");
         router.refresh();
         return;
       }
@@ -67,8 +75,11 @@ export default function EditDetailsForm({
   if (!open) {
     return (
       <section className="card p-4">
+        {status === "approved" && (
+          <p className="text-muted mb-3 text-xs">A correction returns this unbatched approval to Pending and requires a fresh review.</p>
+        )}
         <button type="button" className="btn btn-outline btn-sm" onClick={() => setOpen(true)}>
-          <PenLine className="h-4 w-4" aria-hidden /> Edit Details
+          <PenLine className="h-4 w-4" aria-hidden /> Correct Details
         </button>
       </section>
     );
@@ -139,13 +150,27 @@ export default function EditDetailsForm({
           {textField("emergencyContactName", "Emergency Contact Person")}
           {textField("emergencyContactPhone", "Emergency Contact Phone")}
         </div>
+        <div className="mt-3">
+          <label className="lbl" htmlFor="edit_reason">Correction reason (required)</label>
+          <textarea
+            id="edit_reason"
+            className="inp"
+            rows={2}
+            minLength={8}
+            maxLength={500}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="e.g. Corrected spelling against the official enrollment record."
+            required
+          />
+        </div>
         <div className="mt-4 flex gap-2">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setOpen(false); setValues(initial); setErrors({}); setServerError(""); }} disabled={busy}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setOpen(false); setValues(initial); setErrors({}); setServerError(""); setReason(""); }} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || reason.trim().length < 8}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <PenLine className="h-4 w-4" aria-hidden />}
-            Save Changes
+            Save Correction
           </button>
         </div>
       </form>

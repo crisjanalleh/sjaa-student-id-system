@@ -21,9 +21,17 @@ const PRESENTATION: Record<string, AuditPresentation> = {
   "token.revealed": { label: "Application link viewed", tone: "approved" },
   "application.submitted": { label: "Application submitted", tone: "approved" },
   "application.edited": { label: "Application details updated", tone: "printed" },
+  "application.corrected": { label: "Application identity corrected", tone: "printed" },
   "application.approved": { label: "Application approved", tone: "claimed" },
   "application.rejected": { label: "Application not approved", tone: "rejected" },
   "application.photo_replaced": { label: "Student photo replaced", tone: "printed" },
+  "academic_term.created": { label: "Academic term created", tone: "approved" },
+  "academic_term.opened": { label: "Academic term opened", tone: "approved" },
+  "academic_term.closed": { label: "Academic term closed", tone: "neutral" },
+  "semester_validation.recorded": { label: "Semester validation recorded", tone: "claimed" },
+  "semester_validation.changed": { label: "Semester validation changed", tone: "printed" },
+  "semester_validation.revoked": { label: "Semester validation revoked", tone: "rejected" },
+  "semester_validation.exported": { label: "Semester validation report exported", tone: "neutral" },
   "application.deleted": { label: "Application archived", tone: "rejected" },
   "application.claimed": { label: "ID card claimed", tone: "claimed" },
   "template.updated": { label: "ID card design updated", tone: "printed" },
@@ -90,12 +98,44 @@ export function auditDetails(action: string, metadata: AuditMetadata): string {
     case "application.edited":
     case "application.deleted":
       return code ? `Control number ${code}` : auditActionLabel(action);
+    case "application.corrected": {
+      const fields = Array.isArray(metadata?.fieldsChanged)
+        ? metadata.fieldsChanged.filter((field): field is string => typeof field === "string").slice(0, 12).join(", ")
+        : "";
+      return [
+        code && `Control number ${code}`,
+        fields && `Changed: ${fields}`,
+        reason && `Reason: ${reason}`,
+      ].filter(Boolean).join(" · ");
+    }
     case "application.rejected":
       return reason ? `Reason: ${reason}` : code ? `Control number ${code}` : "Application not approved";
     case "application.photo_replaced": {
       const previousReason = textValue(metadata, "previousReason");
-      return previousReason ? `Previous rejection reason: ${previousReason}` : "Replacement photo saved";
+      return reason
+        ? [code && `Control number ${code}`, `Reason: ${reason}`].filter(Boolean).join(" · ")
+        : previousReason ? `Previous rejection reason: ${previousReason}` : "Replacement photo saved";
     }
+    case "academic_term.created":
+    case "academic_term.opened":
+    case "academic_term.closed":
+      return [textValue(metadata, "schoolYear"), textValue(metadata, "semester"), textValue(metadata, "status")]
+        .filter(Boolean)
+        .join(" · ");
+    case "semester_validation.recorded":
+    case "semester_validation.changed":
+    case "semester_validation.revoked":
+      return [
+        textValue(metadata, "code"),
+        textValue(metadata, "schoolYear"),
+        textValue(metadata, "semester"),
+        textValue(metadata, "newStatus"),
+        reason && `Reason: ${reason}`,
+      ].filter(Boolean).join(" · ");
+    case "semester_validation.exported":
+      return [textValue(metadata, "schoolYear"), textValue(metadata, "semester"), "CSV report"]
+        .filter(Boolean)
+        .join(" · ");
     case "template.updated": {
       const schoolYear = textValue(metadata, "schoolYear");
       const orientation = textValue(metadata, "orientation");

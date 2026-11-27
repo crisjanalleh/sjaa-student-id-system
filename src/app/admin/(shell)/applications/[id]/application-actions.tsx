@@ -26,9 +26,10 @@ type Props = {
   studentIdNumber: string;
   batchQueued: boolean;
   batchCode: string | null;
+  canCorrectPhoto: boolean;
 };
 
-export default function ApplicationActions({ id, status, csrfToken, hasPhoto, applicationCode, studentName, studentIdNumber, batchQueued, batchCode }: Props) {
+export default function ApplicationActions({ id, status, csrfToken, hasPhoto, applicationCode, studentName, studentIdNumber, batchQueued, batchCode, canCorrectPhoto }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -38,6 +39,8 @@ export default function ApplicationActions({ id, status, csrfToken, hasPhoto, ap
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [claimOpen, setClaimOpen] = useState(false);
   const [handoverConfirmed, setHandoverConfirmed] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [photoReason, setPhotoReason] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const requestInFlight = useRef(false);
 
@@ -127,6 +130,10 @@ export default function ApplicationActions({ id, status, csrfToken, hasPhoto, ap
     if (!file || requestInFlight.current) return;
     setError("");
     setWarning("");
+    if (photoReason.trim().length < 8) {
+      setError("Enter a correction reason of at least 8 characters before selecting a photo.");
+      return;
+    }
     if (!["image/jpeg", "image/png"].includes(file.type)) {
       setError("Only JPG or PNG images are allowed.");
       return;
@@ -137,6 +144,7 @@ export default function ApplicationActions({ id, status, csrfToken, hasPhoto, ap
     }
     const fd = new FormData();
     fd.set("photo", file, file.name);
+    fd.set("reason", photoReason.trim());
     requestInFlight.current = true;
     setBusy("replace");
     try {
@@ -148,6 +156,8 @@ export default function ApplicationActions({ id, status, csrfToken, hasPhoto, ap
       const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; warning?: string | null } | null;
       if (res.ok && data?.ok) {
         setWarning(data.warning || "");
+        setPhotoOpen(false);
+        setPhotoReason("");
         router.refresh();
       } else {
         setError(data?.error || "Replacement failed. Please try again.");
@@ -189,6 +199,11 @@ export default function ApplicationActions({ id, status, csrfToken, hasPhoto, ap
             No action needed — the student ID has been collected.
           </span>
         )}
+        {!canCorrectPhoto && (status === "printed" || status === "claimed") && (
+          <span className="text-muted basis-full text-xs leading-relaxed">
+            Direct identity or photo correction is blocked after printing or collection. Preserve this issuance history and use a separate reissue process.
+          </span>
+        )}
         {status === "pending" && (
           <>
             <button type="button" className="btn btn-primary btn-sm" onClick={approve} disabled={Boolean(busy)}>
@@ -201,10 +216,18 @@ export default function ApplicationActions({ id, status, csrfToken, hasPhoto, ap
           </>
         )}
 
-        {status === "rejected" && (
-          <button type="button" className="btn btn-gold btn-sm" onClick={() => fileRef.current?.click()} disabled={Boolean(busy)}>
+        {canCorrectPhoto && (
+          <button
+            type="button"
+            className="btn btn-gold btn-sm"
+            onClick={() => {
+              if (status === "approved" && !window.confirm("Correcting this approved photo will return the application to Pending for a fresh review. Continue?")) return;
+              setPhotoOpen(true);
+            }}
+            disabled={Boolean(busy)}
+          >
             {busy === "replace" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <ImageUp className="h-4 w-4" aria-hidden />}
-            Replace Photo (Office Upload)
+            {status === "rejected" ? "Replace Photo (Office Upload)" : "Correct Photo"}
           </button>
         )}
 
@@ -225,8 +248,8 @@ export default function ApplicationActions({ id, status, csrfToken, hasPhoto, ap
           <span className="text-muted inline-flex items-center gap-1.5 text-xs" role="status">
             <CheckCircle2 className="h-4 w-4" style={{ color: "var(--academic-blue)" }} aria-hidden />
             {status === "approved"
-              ? `Reserved in batch ${batchCode}; awaiting print confirmation.`
-              : `Record retained in print batch ${batchCode}.`}
+              ? `Reserved in batch ${batchCode}; correction is blocked while this print job is active.`
+              : `Record retained in print batch ${batchCode}; direct correction is blocked.`}
           </span>
         )}
 
@@ -246,12 +269,40 @@ export default function ApplicationActions({ id, status, csrfToken, hasPhoto, ap
         onChange={replacePhoto}
         aria-label="Upload replacement photo"
       />
-      {status === "rejected" && (
+      {canCorrectPhoto && (
         <p className="text-muted basis-full text-xs leading-relaxed">
-          The student has been asked to bring a replacement photo to the office. Upload it
-          here to return the application to <strong>Pending</strong> for re-review.
+          Photo corrections require an administrator reason and return this application to <strong>Pending</strong> for re-review.
           {!hasPhoto && " (No photo is currently on file.)"}
         </p>
+      )}
+
+      {photoOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Correct student photo">
+          <div className="modal-panel p-5">
+            <h3 className="mb-2 text-sm font-bold">{status === "rejected" ? "Replace Rejected Photo" : "Correct Student Photo"}</h3>
+            <p className="text-muted mb-3 text-xs leading-relaxed">
+              This administrator-only upload will be reviewed again. The original image is retained until the database update succeeds.
+            </p>
+            <label className="lbl" htmlFor="photo_correction_reason">Correction reason (required)</label>
+            <textarea
+              id="photo_correction_reason"
+              className="inp"
+              rows={3}
+              minLength={8}
+              maxLength={500}
+              value={photoReason}
+              onChange={(event) => setPhotoReason(event.target.value)}
+              placeholder="e.g. Replacement photo provided at the Administration Office."
+              required
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className="btn btn-outline" onClick={() => { setPhotoOpen(false); setPhotoReason(""); }} disabled={busy === "replace"}>Cancel</button>
+              <button type="button" className="btn btn-primary" onClick={() => fileRef.current?.click()} disabled={busy === "replace" || photoReason.trim().length < 8}>
+                <ImageUp className="h-4 w-4" aria-hidden /> Choose JPG/PNG
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {claimOpen && (

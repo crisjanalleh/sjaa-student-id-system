@@ -36,6 +36,7 @@ import type { UnreadCounts, UnreadSection } from "@/lib/unread";
 const NAV: { href: string; label: string; icon: LucideIcon; exact: boolean; unread?: UnreadSection }[] = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
   { href: "/admin/applications", label: "Applications", icon: Inbox, exact: false, unread: "applications" },
+  { href: "/admin/validation", label: "Semester Validation", icon: ShieldCheck, exact: false },
   { href: "/admin/print", label: "Batch Print", icon: Printer, exact: false, unread: "print" },
   { href: "/admin/template", label: "ID Template", icon: IdCard, exact: false },
   { href: "/admin/qr", label: "QR Codes", icon: QrCode, exact: false, unread: "qr" },
