@@ -82,25 +82,37 @@ export type CardValidationSnapshot = {
   status: "validated" | "not_enrolled" | "exempt" | "revoked";
   source: "digital" | "physical_id_stamp";
   physicalValidatedOn: string | null;
+  gradeLevelAtValidation?: string;
+  trackStrandAtValidation?: string | null;
 };
 
-export type PrintCardSnapshot = {
-  version: 0 | 1;
-  legacyOutput?: true;
-  cardData?: {
-    controlNo: string;
-    studentIdNumber: string;
-    fullNameLine: string;
-    gradeLevel: string;
-    trackStrand: string | null;
-    emergencyContactName: string;
-    emergencyContactPhone: string;
-    address: string;
-    studentSignatureDataUrl: string | null;
-  };
-  photoStorageKey?: string | null;
-  validations?: CardValidationSnapshot[];
-};
+export type PrintCardSnapshot =
+  | {
+      version: 0;
+      legacyOutput: true;
+    }
+  | {
+      version: 1;
+      cardData: {
+        controlNo: string;
+        studentIdNumber: string;
+        fullNameLine: string;
+        gradeLevel: string;
+        trackStrand: string | null;
+        emergencyContactName: string;
+        emergencyContactPhone: string;
+        address: string;
+        studentSignatureDataUrl: string | null;
+      };
+      photoStorageKey: string | null;
+      validations: CardValidationSnapshot[];
+      academicProfileConfirmation?: {
+        gradeLevel: string;
+        trackStrand: string | null;
+        confirmedByAdminId: number;
+        confirmedAt: string;
+      };
+    };
 
 export const applicationAccessTokens = mysqlTable(
   "application_access_tokens",

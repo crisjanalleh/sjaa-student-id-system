@@ -3,6 +3,11 @@
 import { CheckSquare2, Loader2, Printer, Square, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
+import SelectField from "@/components/select-field";
+import type { CardValidationSnapshot } from "@/db/schema";
+import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
+import { validationGridFor } from "@/lib/id-validation-grid";
+import { isValidIssuanceAcademicProfile, type IssuanceAcademicProfile } from "@/lib/issuance-profile";
 
 const MAX_BATCH_SIZE = 100;
 
@@ -12,21 +17,27 @@ type Row = {
   studentIdNumber: string;
   name: string;
   gradeLevel: string;
+  trackStrand: string | null;
+  validations: CardValidationSnapshot[];
   approvedAt: string | null;
 };
 
 export default function PrintSelect({
   applications,
   csrfToken,
+  issueSchoolYear,
 }: {
   applications: Row[];
   csrfToken: string;
+  issueSchoolYear: string;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [profiles, setProfiles] = useState<Record<number, IssuanceAcademicProfile>>({});
+  const [profilesConfirmed, setProfilesConfirmed] = useState(false);
   const requestInFlight = useRef(false);
 
   const selectableApplications = applications.slice(0, MAX_BATCH_SIZE);
@@ -37,6 +48,55 @@ export default function PrintSelect({
     () => applications.filter((a) => selected.has(a.id)),
     [applications, selected],
   );
+  const profilesValid = selectedRows.every((application) =>
+    isValidIssuanceAcademicProfile(
+      profiles[application.id] ?? {
+        gradeLevel: application.gradeLevel,
+        trackStrand: application.gradeLevel === "Grade 11" || application.gradeLevel === "Grade 12"
+          ? application.trackStrand
+          : null,
+      },
+    ),
+  );
+  const outOfRangeRecords = selectedRows.flatMap((application) => {
+    const profile = profiles[application.id] ?? {
+      gradeLevel: application.gradeLevel,
+      trackStrand: application.trackStrand,
+    };
+    return validationGridFor(issueSchoolYear, profile.gradeLevel, application.validations)
+      .outOfRange.map((validation) => ({
+        code: application.code,
+        schoolYear: validation.schoolYear,
+        semester: validation.semester,
+        status: validation.status,
+      }));
+  });
+
+  const beginConfirmation = () => {
+    setError("");
+    setProfiles(Object.fromEntries(selectedRows.map((application) => [
+      application.id,
+      {
+        gradeLevel: application.gradeLevel,
+        trackStrand: application.gradeLevel === "Grade 11" || application.gradeLevel === "Grade 12"
+          ? application.trackStrand
+          : null,
+      },
+    ])));
+    setProfilesConfirmed(false);
+    setConfirmOpen(true);
+  };
+
+  const updateProfile = (
+    applicationId: number,
+    change: Partial<IssuanceAcademicProfile>,
+  ) => {
+    setProfiles((current) => ({
+      ...current,
+      [applicationId]: { ...current[applicationId], ...change },
+    }));
+    setProfilesConfirmed(false);
+  };
 
   const toggle = (id: number) => {
     if (!selected.has(id) && selected.size >= MAX_BATCH_SIZE) {
@@ -64,6 +124,10 @@ export default function PrintSelect({
       setError(`Select between 1 and ${MAX_BATCH_SIZE} approved applications.`);
       return;
     }
+    if (!profilesConfirmed || !profilesValid) {
+      setError("Confirm a valid current grade and strand for every selected student.");
+      return;
+    }
     requestInFlight.current = true;
     setBusy(true);
     setError("");
@@ -71,7 +135,14 @@ export default function PrintSelect({
       const res = await fetch("/api/admin/batches", {
         method: "POST",
         headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
-        body: JSON.stringify({ ids: [...selected] }),
+        body: JSON.stringify({
+          ids: [...selected],
+          profilesConfirmed,
+          profiles: selectedRows.map((application) => ({
+            applicationId: application.id,
+            ...profiles[application.id],
+          })),
+        }),
       });
       const data = (await res.json().catch(() => null)) as
         | { ok?: boolean; batchId?: number; error?: string }
@@ -118,7 +189,7 @@ export default function PrintSelect({
             type="button"
             className="btn btn-gold btn-sm"
             disabled={selected.size === 0 || busy}
-            onClick={() => setConfirmOpen(true)}
+            onClick={beginConfirmation}
           >
             <Printer className="h-4 w-4" aria-hidden /> Print batch ({selected.size})
           </button>
@@ -193,27 +264,76 @@ export default function PrintSelect({
           <div className="modal-panel p-5">
             <h3 className="mb-2 text-sm font-bold">Confirm Batch Print</h3>
             <p className="text-muted mb-3 text-xs leading-relaxed">
-              You are about to print <strong>{selected.size}</strong> ID card
-              {selected.size === 1 ? "" : "s"}. This will:
+              You are about to create a print batch for <strong>{selected.size}</strong> ID card
+              {selected.size === 1 ? "" : "s"} for issue year <strong>{issueSchoolYear}</strong>. This will:
             </p>
             <ul className="mb-3 list-inside list-disc text-xs leading-relaxed" style={{ color: "var(--muted)" }}>
-              <li>mark all selected records as <strong>Printed</strong></li>
-              <li>record the batch with the current template version</li>
-              <li>queue &ldquo;Ready for claiming&rdquo; email notifications</li>
+              <li>save the confirmed academic profile and current semester-validation snapshot for each card</li>
+              <li>use the active template version without changing the original application data</li>
+              <li>keep the existing one-initial-print-per-application restriction</li>
             </ul>
-            <div className="max-h-40 overflow-y-auto rounded-md border p-2" style={{ borderColor: "var(--line)" }}>
+            <p className="mb-2 text-xs font-semibold">Confirm each current academic profile against official school information:</p>
+            {outOfRangeRecords.length > 0 && (
+              <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800" role="status">
+                Warning: {outOfRangeRecords.length} validation record{outOfRangeRecords.length === 1 ? "" : "s"} fall outside the card rows and will not appear: {outOfRangeRecords.map((record) => `${record.code} ${record.schoolYear} ${record.semester} (${record.status})`).join("; ")}.
+              </p>
+            )}
+            <div className="max-h-64 space-y-3 overflow-y-auto rounded-md border p-2" style={{ borderColor: "var(--line)" }}>
               {selectedRows.map((r) => (
-                <div key={r.id} className="flex justify-between gap-2 py-1 text-xs">
-                  <span className="font-mono font-semibold">{r.code}</span>
-                  <span className="text-muted truncate">{r.name}</span>
+                <div key={r.id} className="grid gap-2 rounded-md border p-2 sm:grid-cols-[minmax(0,1fr)_150px_180px]" style={{ borderColor: "var(--line)" }}>
+                  <div className="min-w-0 text-xs">
+                    <span className="font-mono font-semibold">{r.code}</span>
+                    <p className="text-muted truncate">{r.name}</p>
+                  </div>
+                  <div>
+                    <label className="lbl" htmlFor={`issue-grade-${r.id}`}>Current grade</label>
+                    <SelectField
+                      id={`issue-grade-${r.id}`}
+                      className="inp"
+                      value={(profiles[r.id]?.gradeLevel ?? r.gradeLevel)}
+                      onChange={(event) => {
+                        const gradeLevel = event.target.value;
+                        updateProfile(r.id, {
+                          gradeLevel,
+                          trackStrand: gradeLevel === "Grade 11" || gradeLevel === "Grade 12"
+                            ? profiles[r.id]?.trackStrand ?? r.trackStrand
+                            : null,
+                        });
+                      }}
+                    >
+                      {GRADE_LEVELS.map((gradeLevel) => <option key={gradeLevel} value={gradeLevel}>{gradeLevel}</option>)}
+                    </SelectField>
+                  </div>
+                  <div>
+                    <label className="lbl" htmlFor={`issue-strand-${r.id}`}>Current strand</label>
+                    <SelectField
+                      id={`issue-strand-${r.id}`}
+                      className="inp"
+                      value={profiles[r.id]?.trackStrand ?? r.trackStrand ?? ""}
+                      disabled={(profiles[r.id]?.gradeLevel ?? r.gradeLevel) !== "Grade 11" && (profiles[r.id]?.gradeLevel ?? r.gradeLevel) !== "Grade 12"}
+                      onChange={(event) => updateProfile(r.id, { trackStrand: event.target.value || null })}
+                    >
+                      <option value="">Select strand</option>
+                      {TRACK_STRANDS.map((strand) => <option key={strand} value={strand}>{strand}</option>)}
+                    </SelectField>
+                  </div>
                 </div>
               ))}
             </div>
+            <label className="mt-3 flex items-start gap-2 text-xs leading-relaxed">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4"
+                checked={profilesConfirmed}
+                onChange={(event) => setProfilesConfirmed(event.target.checked)}
+              />
+              <span>I verified each displayed grade and SHS strand against official school enrollment information. These values will be frozen for this card issuance.</span>
+            </label>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" className="btn btn-outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
                 Cancel
               </button>
-              <button type="button" className="btn btn-gold" onClick={createBatch} disabled={busy}>
+              <button type="button" className="btn btn-gold" onClick={createBatch} disabled={busy || !profilesConfirmed || !profilesValid}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
                 Confirm &amp; Print
               </button>

@@ -1,4 +1,5 @@
 import type { studentApplications } from "@/db/schema";
+import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
 
 export type IdCardData = {
   controlNo: string;
@@ -12,7 +13,7 @@ export type IdCardData = {
   studentSignatureDataUrl: string | null;
 };
 
-type ApplicationCardFields = Pick<
+export type ApplicationCardFields = Pick<
   typeof studentApplications.$inferSelect,
   | "applicationCode"
   | "studentIdNumber"
@@ -28,15 +29,24 @@ type ApplicationCardFields = Pick<
   | "studentSignatureDataUrl"
 >;
 
-export function idCardDataFromApplication(application: ApplicationCardFields): IdCardData {
+export type SnapshotApplicationFields = ApplicationCardFields &
+  Pick<typeof studentApplications.$inferSelect, "photoStorageKey">;
+
+export function idCardDataFromApplication(
+  application: ApplicationCardFields,
+  profile: IssuanceAcademicProfile = {
+    gradeLevel: application.gradeLevel,
+    trackStrand: application.trackStrand,
+  },
+): IdCardData {
   const middleInitial = application.middleName ? ` ${application.middleName.charAt(0)}.` : "";
   const suffix = application.suffix ? ` ${application.suffix.toUpperCase()}` : "";
   return {
     controlNo: application.applicationCode,
     studentIdNumber: application.studentIdNumber,
     fullNameLine: `${application.lastName.toUpperCase()}, ${application.firstName.toUpperCase()}${middleInitial}${suffix}`,
-    gradeLevel: application.gradeLevel,
-    trackStrand: application.trackStrand,
+    gradeLevel: profile.gradeLevel,
+    trackStrand: profile.trackStrand,
     emergencyContactName: application.emergencyContactName,
     emergencyContactPhone: application.emergencyContactPhone,
     address: application.address,

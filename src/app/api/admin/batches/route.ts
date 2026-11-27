@@ -11,7 +11,8 @@ import {
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
 import { newBatchCode } from "@/lib/crypto";
-import { idCardDataFromApplication } from "@/lib/id-card-data";
+import { createPrintCardSnapshot, type ConfirmedValidationSnapshot } from "@/lib/id-card-snapshot";
+import { isValidIssuanceAcademicProfile, type IssuanceAcademicProfile } from "@/lib/issuance-profile";
 import {
   clientIp,
   readJsonObjectBounded,
@@ -65,13 +66,43 @@ export async function POST(req: Request) {
   const ids = [...new Set(idsRaw as number[])].sort((a, b) => a - b);
   if (ids.length === 0) return json(422, { ok: false, error: "Select at least one approved application." });
   if (ids.length > 100) return json(422, { ok: false, error: "A single batch may contain at most 100 records." });
+  if (body.profilesConfirmed !== true || !Array.isArray(body.profiles) || body.profiles.length !== ids.length) {
+    return json(422, { ok: false, error: "Confirm the current academic profile for every selected student." });
+  }
+  const profiles = new Map<number, IssuanceAcademicProfile>();
+  for (const rawProfile of body.profiles) {
+    if (!rawProfile || typeof rawProfile !== "object" || Array.isArray(rawProfile)) {
+      return json(422, { ok: false, error: "Each student needs a valid confirmed academic profile." });
+    }
+    const profile = rawProfile as Record<string, unknown>;
+    if (
+      typeof profile.applicationId !== "number" ||
+      !Number.isSafeInteger(profile.applicationId) ||
+      !ids.includes(profile.applicationId) ||
+      typeof profile.gradeLevel !== "string" ||
+      !(profile.trackStrand === null || typeof profile.trackStrand === "string")
+    ) {
+      return json(422, { ok: false, error: "Each student needs a valid confirmed academic profile." });
+    }
+    const academicProfile = {
+      gradeLevel: profile.gradeLevel,
+      trackStrand: profile.trackStrand,
+    };
+    if (!isValidIssuanceAcademicProfile(academicProfile) || profiles.has(profile.applicationId)) {
+      return json(422, { ok: false, error: "Select a valid grade and strand for every student." });
+    }
+    profiles.set(profile.applicationId, academicProfile);
+  }
+  if (profiles.size !== ids.length) {
+    return json(422, { ok: false, error: "Confirm the current academic profile for every selected student." });
+  }
 
   const ip = clientIp(req);
 
   // Deadlocks / lock timeouts are expected when admins create batches at the same time; retry briefly.
   let txResult: Awaited<ReturnType<typeof createBatch>>;
   try {
-    txResult = await withRetry(() => createBatch(ids, ctx.admin.id, ip));
+    txResult = await withRetry(() => createBatch(ids, profiles, ctx.admin.id, ip));
   } catch (caught) {
     console.error("batch creation failed", caught);
     return json(503, { ok: false, error: "The database was busy and the batch was not created. Nothing was changed. Please try again." });
@@ -100,7 +131,12 @@ async function withRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
   }
 }
 
-async function createBatch(ids: number[], adminId: number, ip: string | null) {
+async function createBatch(
+  ids: number[],
+  profiles: Map<number, IssuanceAcademicProfile>,
+  adminId: number,
+  ip: string | null,
+) {
   return db.transaction(async (tx) => {
     const rows = await tx
       .select()
@@ -140,6 +176,8 @@ async function createBatch(ids: number[], adminId: number, ip: string | null) {
         status: studentTermValidations.status,
         source: studentTermValidations.source,
         physicalValidatedOn: studentTermValidations.physicalValidatedOn,
+        gradeLevelAtValidation: studentTermValidations.gradeLevelAtValidation,
+        trackStrandAtValidation: studentTermValidations.trackStrandAtValidation,
       })
       .from(studentTermValidations)
       .innerJoin(academicTerms, eq(academicTerms.id, studentTermValidations.academicTermId))
@@ -165,19 +203,25 @@ async function createBatch(ids: number[], adminId: number, ip: string | null) {
       .$returningId();
     const batch = batchRows[0];
 
-    await tx.insert(printBatchItems).values(
-      rows.map((r) => ({
+    const items = rows.map((r) => {
+      const profile = profiles.get(r.id);
+      if (!profile) throw new Error(`Missing confirmed issuance profile for application ${r.id}.`);
+      const validations: ConfirmedValidationSnapshot[] = (validationsByApplication.get(r.id) ?? [])
+        .map(({ applicationId: _applicationId, ...validation }) => validation);
+      return {
         batchId: batch.id,
         applicationId: r.id,
         templateVersion: template.version,
-        cardSnapshot: {
-          version: 1 as const,
-          cardData: idCardDataFromApplication(r),
-          photoStorageKey: r.photoStorageKey,
-          validations: validationsByApplication.get(r.id) ?? [],
-        },
-      })),
-    );
+        cardSnapshot: createPrintCardSnapshot(
+          r,
+          profile,
+          validations,
+          adminId,
+          new Date(),
+        ),
+      };
+    });
+    await tx.insert(printBatchItems).values(items);
 
     await audit(
       {
@@ -189,6 +233,7 @@ async function createBatch(ids: number[], adminId: number, ip: string | null) {
           batchCode,
           cardCount: rows.length,
           templateVersion: template.version,
+          academicProfilesConfirmed: true,
         },
         ip,
       },

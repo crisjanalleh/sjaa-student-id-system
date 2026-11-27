@@ -22,13 +22,13 @@ import { isDuplicateEntry } from "@/lib/db-errors";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 import { cleanText } from "@/lib/validate";
 import { clientIp, readJsonObjectBounded, RequestBodyTooLargeError } from "@/lib/request";
-import { isEligibleForTermValidation, validationMutationTarget, type ValidationAction, type TermValidationStatus } from "@/lib/semester-validation";
+import { canCorrectHistoricalValidation, isEligibleForTermValidation, validationMutationTarget, type ValidationAction, type TermValidationStatus } from "@/lib/semester-validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const ELIGIBLE_STATUSES = ["approved", "printed", "claimed"] as const;
-const VALIDATION_ACTIONS = ["validated", "not_enrolled", "exempt", "revoked", "correct", "historical_validated"] as const;
+const VALIDATION_ACTIONS = ["validated", "not_enrolled", "exempt", "revoked", "correct", "historical_validated", "historical_correction"] as const;
 const PAGE_SIZE = 25;
 
 function json(status: number, body: Record<string, unknown>) {
@@ -146,6 +146,7 @@ export async function GET(req: Request) {
       reason: validation?.reason ?? null,
       source: validation?.source ?? null,
       physicalValidatedOn: validation?.physicalValidatedOn ?? null,
+      validationUpdatedAt: validation?.updatedAt?.toISOString() ?? null,
     })),
   }, { headers: { "cache-control": "private, no-store" } });
 }
@@ -167,7 +168,11 @@ export async function POST(req: Request) {
   const gradeLevel = cleanText(body.gradeLevel);
   const trackStrand = cleanText(body.trackStrand);
   const reason = cleanText(body.reason);
-  const isHistorical = action === "historical_validated";
+  const isHistoricalEntry = action === "historical_validated";
+  const isHistoricalCorrection = action === "historical_correction";
+  const isHistorical = isHistoricalEntry || isHistoricalCorrection;
+  const physicalStampVerified = body.physicalStampVerified === true;
+  const expectedUpdatedAt = body.expectedUpdatedAt;
   const physicalValidatedOn = body.physicalValidatedOn == null || body.physicalValidatedOn === ""
     ? null
     : body.physicalValidatedOn;
@@ -200,6 +205,17 @@ export async function POST(req: Request) {
   if ((action !== "validated" || isHistorical) && reason.length < 8) {
     return json(422, { ok: false, error: "Enter a reason of at least 8 characters." });
   }
+  if (isHistorical && !physicalStampVerified) {
+    return json(422, { ok: false, error: "Explicitly confirm that the physical ID stamp or sticker was verified." });
+  }
+  if (
+    isHistoricalCorrection &&
+    (typeof expectedUpdatedAt !== "string" ||
+      !Number.isFinite(Date.parse(expectedUpdatedAt)) ||
+      new Date(expectedUpdatedAt).toISOString() !== expectedUpdatedAt)
+  ) {
+    return json(422, { ok: false, error: "The validation record changed. Refresh the register before correcting it." });
+  }
 
   try {
     const result = await db.transaction(async (tx) => {
@@ -208,6 +224,9 @@ export async function POST(req: Request) {
       if (!term) return { status: 404 as const };
       if (!isHistorical && term.status !== "open") {
         return { status: 409 as const, type: "term" as const, termStatus: term.status };
+      }
+      if (isHistoricalCorrection && term.status !== "closed") {
+        return { status: 409 as const, type: "correction_term" as const };
       }
 
       const [app] = await tx.select().from(studentApplications)
@@ -227,7 +246,18 @@ export async function POST(req: Request) {
         .limit(1);
 
       const previousStatus = current?.status ?? null;
-      if (isHistorical && current) return { status: 409 as const, type: "existing_validation" as const };
+      if (isHistoricalEntry && current) return { status: 409 as const, type: "existing_validation" as const };
+      if (isHistoricalCorrection && !current) return { status: 409 as const, type: "missing_validation" as const };
+      if (
+        isHistoricalCorrection &&
+        current &&
+        current.updatedAt.toISOString() !== expectedUpdatedAt
+      ) {
+        return { status: 409 as const, type: "stale_validation" as const };
+      }
+      if (isHistoricalCorrection && !canCorrectHistoricalValidation(term.status, current?.status ?? null)) {
+        return { status: 409 as const, type: "correction_status" as const };
+      }
       const mutation = isHistorical
         ? null
         : validationMutationTarget(
@@ -281,8 +311,10 @@ export async function POST(req: Request) {
         });
       }
 
-      const auditAction = isHistorical
-        ? "semester_validation.historical_backfilled"
+      const auditAction = isHistoricalCorrection
+        ? "semester_validation.historical_corrected"
+        : isHistoricalEntry
+          ? "semester_validation.historical_backfilled"
         : action === "revoked"
           ? "semester_validation.revoked"
           : current || action === "correct"
@@ -307,7 +339,11 @@ export async function POST(req: Request) {
                 trackStrand: current.trackStrandAtValidation,
                 source: current.source,
                 physicalValidatedOn: current.physicalValidatedOn,
+                reason: current.reason,
                 validatedAt: current.validatedAt?.toISOString() ?? null,
+                validatedByAdminId: current.validatedByAdminId,
+                createdAt: current.createdAt.toISOString(),
+                updatedAt: current.updatedAt.toISOString(),
               }
             : null,
           newState: {
@@ -317,12 +353,16 @@ export async function POST(req: Request) {
             source,
             physicalValidatedOn: nextPhysicalValidatedOn,
             validatedAt: validatedAt?.toISOString() ?? null,
+            validatedByAdminId,
+            reason: nextReason,
+            updatedAt: now.toISOString(),
           },
           gradeLevel,
           trackStrand: trackStrand || null,
           reason: reason || null,
           source,
           physicalValidatedOn: nextPhysicalValidatedOn,
+          physicalStampVerified: isHistorical,
         },
         ip: clientIp(req),
       }, tx);
@@ -340,8 +380,14 @@ export async function POST(req: Request) {
             : result.type === "not_validated"
               ? "Only a currently validated student can be revoked."
               : result.type === "existing_validation"
-                ? "A validation record already exists. Use the regular correction workflow; historical entry never overwrites an existing record."
-                : "This student is already validated for this term.";
+                ? "A validation record already exists. Use the dedicated historical correction action; historical entry never overwrites an existing record."
+                : result.type === "correction_term"
+                  ? "Historical correction is available only for closed terms. Use the ordinary update action while the term is open."
+                  : result.type === "stale_validation"
+                    ? "This record changed after you opened the correction form. Refresh the register and review the current state."
+                    : result.type === "correction_status"
+                      ? "Historical correction is limited to not enrolled, exempt, or revoked records."
+                      : "This student is already validated for this term.";
       return json(409, { ok: false, error: message });
     }
     return json(200, { ok: true });

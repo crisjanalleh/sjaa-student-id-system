@@ -13,6 +13,14 @@ export function isEligibleForTermValidation(
   return deletedAt === null && ["approved", "printed", "claimed"].includes(status);
 }
 
+export function canCorrectHistoricalValidation(
+  termStatus: TermStatus,
+  validationStatus: TermValidationStatus | null,
+): boolean {
+  return termStatus === "closed" &&
+    (validationStatus === "not_enrolled" || validationStatus === "exempt" || validationStatus === "revoked");
+}
+
 export function validationMutationTarget(
   action: ValidationAction,
   current: TermValidationStatus | null,

@@ -33,9 +33,12 @@ export function resolveSchoolYear(value: unknown, now = new Date()): string {
   return normalizeSchoolYear(value) ?? currentSchoolYear(now);
 }
 
-/** Validation boxes on the back of the ID: Senior High has 2, Junior High has 4, starting at the issue year. */
+/** Validation rows end at the issue year and carry back the supported school-year history. */
 export function validationYearsFor(schoolYear: string, count: number): string[] {
-  const start = Number(resolveSchoolYear(schoolYear).slice(0, 4));
+  const canonicalSchoolYear = normalizeSchoolYear(schoolYear);
+  if (!canonicalSchoolYear) throw new Error(`Invalid issue school year: ${schoolYear}`);
+  const end = Number(canonicalSchoolYear.slice(0, 4));
+  const start = end - count + 1;
   return Array.from({ length: count }, (_, index) => `${start + index} - ${start + index + 1}`);
 }
 

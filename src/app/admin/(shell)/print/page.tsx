@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
 import CountIndicator from "@/components/live-sync";
 import { CalendarClock, ChevronRight, Printer } from "lucide-react";
 import SortIcon from "@/components/sort-icon";
@@ -6,9 +6,10 @@ import QuickTip from "@/components/quick-tip";
 import Link from "next/link";
 import { db } from "@/db";
 import { applicationListColumns } from "@/db/columns";
-import { adminUsers, printBatchItems, printBatches, studentApplications } from "@/db/schema";
+import { academicTerms, adminUsers, printBatchItems, printBatches, studentApplications, studentTermValidations, type CardValidationSnapshot } from "@/db/schema";
 import { getAdminContext } from "@/lib/auth";
 import { formatDateTime, fullName } from "@/lib/format";
+import { getTemplateConfig, templateSnapshot } from "@/lib/template";
 import { ADMIN_PAGE_SIZE } from "@/lib/admin-pagination";
 import PrintSelect from "./print-select";
 import BatchProgressCell from "./batch-progress-cell";
@@ -40,7 +41,7 @@ export default async function PrintSelectPage({
       .where(eq(printBatchItems.applicationId, studentApplications.id)),
   );
 
-  const [[{ totalApproved }], recentBatches, summaries] = await Promise.all([
+  const [[{ totalApproved }], recentBatches, summaries, templateRow] = await Promise.all([
     db
       .select({ totalApproved: sql<number>`count(*)` })
       .from(studentApplications)
@@ -57,7 +58,9 @@ export default async function PrintSelectPage({
       )
       .limit(PAGE_SIZE),
     listRecentSummaries(PAGE_SIZE),
+    getTemplateConfig(),
   ]);
+  const issueSchoolYear = templateSnapshot(templateRow).schoolYear;
   const totalPages = Math.max(1, Math.ceil(Number(totalApproved) / PAGE_SIZE));
   const summaryById = new Map(summaries.map((entry) => [entry.batchId, entry]));
   const page = Math.min(requestedPage, totalPages);
@@ -69,12 +72,37 @@ export default async function PrintSelectPage({
     .limit(PAGE_SIZE)
     .offset((page - 1) * PAGE_SIZE);
 
+  const validationRows = approved.length
+    ? await db.select({
+        applicationId: studentTermValidations.studentApplicationId,
+        academicTermId: academicTerms.id,
+        schoolYear: academicTerms.schoolYear,
+        semester: academicTerms.semester,
+        status: studentTermValidations.status,
+        source: studentTermValidations.source,
+        physicalValidatedOn: studentTermValidations.physicalValidatedOn,
+        gradeLevelAtValidation: studentTermValidations.gradeLevelAtValidation,
+        trackStrandAtValidation: studentTermValidations.trackStrandAtValidation,
+      })
+      .from(studentTermValidations)
+      .innerJoin(academicTerms, eq(academicTerms.id, studentTermValidations.academicTermId))
+      .where(inArray(studentTermValidations.studentApplicationId, approved.map((application) => application.id)))
+    : [];
+  const validationsByApplication = new Map<number, CardValidationSnapshot[]>();
+  for (const { applicationId, ...validation } of validationRows) {
+    const records = validationsByApplication.get(applicationId) ?? [];
+    records.push(validation);
+    validationsByApplication.set(applicationId, records);
+  }
+
   const serialized = approved.map((a) => ({
     id: a.id,
     code: a.applicationCode,
     studentIdNumber: a.studentIdNumber,
     name: fullName(a),
     gradeLevel: a.gradeLevel,
+    trackStrand: a.trackStrand,
+    validations: validationsByApplication.get(a.id) ?? [],
     approvedAt: a.approvedAt ? a.approvedAt.toISOString() : null,
   }));
 
@@ -110,7 +138,7 @@ export default async function PrintSelectPage({
           className="mt-1"
           items={[
             "Tick only approved applications you are ready to print now.",
-            "Each record can be printed once, and the batch stores the template version used.",
+            "Confirm each student's current grade and strand against official school information before creating the batch.",
           ]}
         />
       </div>
@@ -184,7 +212,12 @@ export default async function PrintSelectPage({
       </ListCard>
 
       <ListCard className="card overflow-hidden border border-[var(--line)] bg-[var(--elevated)] shadow-sm">
-        <PrintSelect key={page} applications={serialized} csrfToken={ctx!.csrfToken} />
+        <PrintSelect
+          key={page}
+          applications={serialized}
+          csrfToken={ctx!.csrfToken}
+          issueSchoolYear={issueSchoolYear}
+        />
         {Number(totalApproved) > 0 && (
           <Pager
             basePath="/admin/print"
