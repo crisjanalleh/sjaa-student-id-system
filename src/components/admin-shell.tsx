@@ -31,6 +31,7 @@ import DisplayPreferences from "@/components/display-preferences";
 import SjaaLogo from "@/components/sjaa-logo";
 import ManilaClock from "@/components/manila-clock";
 import PrintProgressDock from "@/components/print-progress/print-progress-dock";
+import { readJsonResponse } from "@/lib/client-response";
 import type { UnreadCounts, UnreadSection } from "@/lib/unread";
 
 const NAV: { href: string; label: string; icon: LucideIcon; exact: boolean; unread?: UnreadSection }[] = [
@@ -145,7 +146,10 @@ export default function AdminShell({
         headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
         body: JSON.stringify({ section }),
       });
-      const data = (await response.json()) as { ok?: boolean; counts?: UnreadCounts };
+      const data = await readJsonResponse<{ ok?: boolean; counts?: UnreadCounts }>(
+        response,
+        "The unread-count request returned an invalid response",
+      );
       if (response.ok && data.counts) setUnread(data.counts);
     },
     [csrfToken],
@@ -190,7 +194,10 @@ export default function AdminShell({
             window.location.assign("/admin/login");
             return;
           }
-          const data = (await response.json()) as { ok?: boolean; counts?: UnreadCounts };
+          const data = await readJsonResponse<{ ok?: boolean; counts?: UnreadCounts }>(
+            response,
+            "The unread-count request returned an invalid response",
+          );
           if (response.ok && data.counts && !stopped) {
             failures = 0;
             setUnread((prev) =>

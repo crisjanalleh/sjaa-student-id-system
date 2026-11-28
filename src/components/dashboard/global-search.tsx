@@ -4,6 +4,7 @@ import { Loader2, Search, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import StatusBadge from "@/components/status-badge";
+import { readJsonResponse } from "@/lib/client-response";
 import { fullName } from "@/lib/format";
 
 type Result = {
@@ -39,7 +40,10 @@ export default function GlobalSearch() {
       try {
         const res = await fetch(`/api/admin/search?q=${encodeURIComponent(trimmed)}`, { signal: controller.signal, cache: "no-store" });
         if (!res.ok) throw new Error("search failed");
-        const data = (await res.json()) as { results: Result[]; total: number };
+        const data = await readJsonResponse<{ results: Result[]; total: number }>(
+          res,
+          "Search returned an invalid response",
+        );
         setResults(data.results);
         setTotal(data.total);
         setFailed(false);

@@ -3,6 +3,7 @@
 import { BadgeCheck, ChevronLeft, ChevronRight, Download, Plus, Search, ShieldCheck, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import SelectField from "@/components/select-field";
+import { readJsonResponse } from "@/lib/client-response";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 
 type Term = {
@@ -143,8 +144,11 @@ export default function ValidationManager({
       signal: controller.signal,
     })
       .then(async (response) => {
-        const data = await response.json() as { ok?: boolean; error?: string } & Partial<Listing>;
-        if (!response.ok || !data.ok) throw new Error(data.error || "Could not load the validation register.");
+        const data = await readJsonResponse<{ ok?: boolean; error?: string } & Partial<Listing>>(
+          response,
+          "The validation register returned an empty or invalid response",
+        );
+        if (!response.ok || !data.ok) throw new Error(data.error || `Could not load the validation register (HTTP ${response.status}).`);
         setError("");
         setListing({
           rows: data.rows ?? [],
@@ -181,8 +185,11 @@ export default function ValidationManager({
           endsOn: createEndsOn || null,
         }),
       });
-      const data = await response.json() as { ok?: boolean; id?: number; error?: string };
-      if (!response.ok || !data.ok || !data.id) throw new Error(data.error || "Could not create the term.");
+      const data = await readJsonResponse<{ ok?: boolean; id?: number; error?: string }>(
+        response,
+        "The server returned an empty or invalid response while creating the term",
+      );
+      if (!response.ok || !data.ok || !data.id) throw new Error(data.error || `Could not create the term (HTTP ${response.status}).`);
       const term: Term = {
         id: data.id,
         schoolYear: createYear,
@@ -217,8 +224,11 @@ export default function ValidationManager({
         headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
         body: JSON.stringify({ status: nextStatus }),
       });
-      const data = await response.json() as { ok?: boolean; error?: string };
-      if (!response.ok || !data.ok) throw new Error(data.error || "Could not update the term.");
+      const data = await readJsonResponse<{ ok?: boolean; error?: string }>(
+        response,
+        "The server returned an empty or invalid response while updating the term",
+      );
+      if (!response.ok || !data.ok) throw new Error(data.error || `Could not update the term (HTTP ${response.status}).`);
       updateTerm({ ...selectedTerm, status: nextStatus });
       setNotice(`Term ${nextStatus}.`);
     } catch (err) {
@@ -275,8 +285,11 @@ export default function ValidationManager({
           expectedUpdatedAt: historicalCorrection ? activeRow.validationUpdatedAt : undefined,
         }),
       });
-      const data = await response.json() as { ok?: boolean; error?: string };
-      if (!response.ok || !data.ok) throw new Error(data.error || "Could not save validation.");
+      const data = await readJsonResponse<{ ok?: boolean; error?: string }>(
+        response,
+        "The server returned an empty or invalid response while saving validation",
+      );
+      if (!response.ok || !data.ok) throw new Error(data.error || `Could not save validation (HTTP ${response.status}). Refresh before retrying.`);
       setActiveRow(null);
       setNotice(historicalCorrection
         ? "Historical validation corrected; the previous state was preserved in the audit history."

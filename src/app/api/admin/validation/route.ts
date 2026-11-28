@@ -36,6 +36,18 @@ function json(status: number, body: Record<string, unknown>) {
 }
 
 export async function GET(req: Request) {
+  try {
+    return await getValidationRegister(req);
+  } catch (error) {
+    console.error("semester validation register request failed", error);
+    return json(500, {
+      ok: false,
+      error: "Could not load the validation register. Check the server logs and database schema.",
+    });
+  }
+}
+
+async function getValidationRegister(req: Request) {
   const { error } = await requireAdminApi();
   if (error) return error;
 
@@ -152,6 +164,18 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  try {
+    return await updateValidation(req);
+  } catch (error) {
+    console.error("semester validation update request failed", error);
+    return json(500, {
+      ok: false,
+      error: "The validation update could not be confirmed. Refresh the register before retrying.",
+    });
+  }
+}
+
+async function updateValidation(req: Request) {
   const { ctx, error } = await requireAdminApi();
   if (error) return error;
   if (!csrfOk(req, ctx.csrfToken)) return json(403, { ok: false, error: "Security validation failed." });

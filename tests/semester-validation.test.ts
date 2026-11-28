@@ -10,6 +10,7 @@ import { validationGridFor } from "../src/lib/id-validation-grid";
 import { createPrintCardSnapshot, type ConfirmedValidationSnapshot } from "../src/lib/id-card-snapshot";
 import { isValidIssuanceAcademicProfile, type IssuanceAcademicProfile } from "../src/lib/issuance-profile";
 import { validationYearsFor } from "../src/lib/school-year";
+import { readJsonResponse } from "../src/lib/client-response";
 import { csvCell } from "../src/lib/csv";
 import type { CardValidationSnapshot } from "../src/db/schema";
 
@@ -18,6 +19,22 @@ test("academic terms can only move from draft to open and open to closed", () =>
   assert.equal(canTransitionTermStatus("open", "closed"), true);
   assert.equal(canTransitionTermStatus("draft", "closed"), false);
   assert.equal(canTransitionTermStatus("closed", "open"), false);
+});
+
+test("client JSON parsing reports empty or malformed server responses clearly", async () => {
+  const valid = await readJsonResponse<{ ok: boolean }>(
+    new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } }),
+    "Invalid response",
+  );
+  assert.deepEqual(valid, { ok: true });
+  await assert.rejects(
+    readJsonResponse(new Response(""), "The server returned an invalid response"),
+    /The server returned an invalid response \(HTTP 200\)/,
+  );
+  await assert.rejects(
+    readJsonResponse(new Response("<html>error</html>"), "The server returned an invalid response"),
+    /The server returned an invalid response \(HTTP 200\)/,
+  );
 });
 
 test("only active approved, printed, or claimed applications are eligible", () => {
