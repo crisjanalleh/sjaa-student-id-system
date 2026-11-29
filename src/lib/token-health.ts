@@ -19,16 +19,8 @@ const probeState = globalThis as typeof globalThis & { __sjaaProbe?: { at: numbe
 /** Is the public address answering? Cached briefly so many tokens share one probe. */
 async function probePublicAddress(fresh: boolean): Promise<HealthIssue | null> {
   const base = getPublicBaseUrl();
-  if (isPublicBaseUrlLocal()) {
-    return {
-      code: "local-only",
-      level: "warning",
-      title: "Link only works on this computer",
-      detail:
-        "The public address is not set, so phones and other networks cannot open this link. Start the public tunnel (npm run share) or set APP_URL, then recheck.",
-      fix: "recheck",
-    };
-  }
+  const isLocal = isPublicBaseUrlLocal();
+
   const cached = probeState.__sjaaProbe;
   if (!fresh && cached && cached.base === base && Date.now() - cached.at < PROBE_CACHE_MS) return cached.result;
 
@@ -48,15 +40,30 @@ async function probePublicAddress(fresh: boolean): Promise<HealthIssue | null> {
     }
   } catch {
     result = {
-      code: "address-unreachable",
+      code: isLocal ? "local-unreachable" : "address-unreachable",
       level: "error",
-      title: "The public address is not reachable",
-      detail: `Nothing answered at ${new URL(base).host}. The tunnel or internet connection may have stopped, so students cannot open this link even though it is still active. Restart the public tunnel (npm run share) and recheck.`,
+      title: isLocal ? "The local server is not reachable" : "The public address is not reachable",
+      detail: isLocal
+        ? `Nothing answered at ${new URL(base).host}. The development server may have stopped. Restart it with \`npm run dev\` and recheck.`
+        : `Nothing answered at ${new URL(base).host}. The tunnel or internet connection may have stopped, so students cannot open this link even though it is still active. Restart the public tunnel (npm run share) and recheck.`,
       fix: "recheck",
     };
   } finally {
     clearTimeout(timer);
   }
+
+  // If the server is reachable but local-only, add a warning about limited accessibility
+  if (!result && isLocal) {
+    result = {
+      code: "local-only",
+      level: "warning",
+      title: "Link only works on this computer",
+      detail:
+        "The public address is not set, so phones and other networks cannot open this link. Start the public tunnel (npm run share) or set APP_URL, then recheck.",
+      fix: "recheck",
+    };
+  }
+
   probeState.__sjaaProbe = { at: Date.now(), base, result };
   return result;
 }
