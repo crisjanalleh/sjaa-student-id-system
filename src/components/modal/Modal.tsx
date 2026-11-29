@@ -277,19 +277,19 @@ export function Modal({
   return createPortal(
     <div
       className={`sjaa-modal-backdrop ${className}`}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={panelId}
-      aria-describedby={describedBy.trim() || undefined}
       onClick={closeOnBackdropClick ? handleBackdropClick : undefined}
     >
       <div
         ref={panelRef}
         className={`sjaa-modal-panel ${SIZE_CLASSES[size]} ${panelClassName}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={panelId}
+        aria-describedby={describedBy.trim() || undefined}
         tabIndex={-1}
         onClick={handlePanelClick}
       >
-        <div className="flex items-start justify-between gap-3 border-b px-5 py-3" style={{ borderColor: "var(--line)" }}>
+        <div className="sjaa-modal-header flex items-start justify-between gap-3 border-b px-5 py-3" style={{ borderColor: "var(--line)" }}>
           <h2 id={panelId} className="text-base font-bold text-[var(--ink)]">
             {title}
           </h2>
@@ -305,7 +305,7 @@ export function Modal({
             </button>
           )}
         </div>
-        <div className="p-5">{children}</div>
+        <div className="sjaa-modal-body p-5">{children}</div>
       </div>
     </div>,
     document.body

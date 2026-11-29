@@ -3463,7 +3463,9 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
   border-radius: 12px;
   width: 100%;
   max-height: 90vh;
-  overflow-y: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
   animation: modal-in 0.18s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -3473,6 +3475,45 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
 .sjaa-modal-panel.max-w-lg { max-width: 512px; }
 .sjaa-modal-panel.max-w-xl { max-width: 560px; }
 .sjaa-modal-panel.max-w-\[90vw\] { max-width: 90vw; }
+
+/* Batch Print Review Modal — wider workspace for student record review */
+.sjaa-modal-panel.batch-print-review-modal {
+  max-width: 1080px;
+  max-height: 92dvh;
+}
+
+/* Modal header — stays visible while content scrolls */
+.sjaa-modal-header {
+  flex-shrink: 0;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  border-radius: 12px 12px 0 0;
+  margin: -1px -1px 0 -1px;
+}
+
+/* Modal body — independently scrollable */
+.sjaa-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+}
+
+/* Modal footer — stays accessible */
+.sjaa-modal-footer {
+  flex-shrink: 0;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 12px 12px;
+  margin: 0 -1px -1px -1px;
+  padding: 1rem 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
 @keyframes modal-in {
   from {
     opacity: 0;
@@ -3486,6 +3527,379 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
 @media (prefers-reduced-motion: reduce) {
   .sjaa-modal-panel {
     animation: none;
+  }
+}
+
+/* Batch print review workspace layout */
+.batch-print-review-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-height: 0;
+}
+
+.batch-print-review-header {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.batch-print-review-header-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.batch-print-review-stats {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.batch-print-review-stat {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.batch-print-review-stat-value {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.batch-print-review-stat-separator {
+  color: var(--line);
+}
+
+.batch-print-review-template {
+  font-size: 0.75rem;
+  color: var(--muted);
+  background: var(--card);
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
+  border: 1px solid var(--line);
+}
+
+.batch-print-review-content {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: row;
+  gap: 1rem;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Left panel — student list */
+.batch-print-student-list {
+  width: 280px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.batch-print-student-list-header {
+  flex-shrink: 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--elevated);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.batch-print-student-list-items {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0.5rem;
+}
+
+.batch-print-student-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem 0.625rem;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.1s, border-color 0.1s;
+  text-align: left;
+  width: 100%;
+}
+
+.batch-print-student-list-item:hover {
+  background: var(--elevated);
+  border-color: var(--line);
+}
+
+.batch-print-student-list-item.active {
+  background: color-mix(in srgb, var(--academic-blue) 12%, var(--card));
+  border-color: var(--academic-blue);
+}
+
+.batch-print-student-list-item-name {
+  font-weight: 600;
+  font-size: 0.8125rem;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-print-student-list-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.batch-print-student-list-item-code {
+  font-family: monospace;
+  font-weight: 600;
+}
+
+.batch-print-student-list-item-grade {
+  padding: 0.125rem 0.375rem;
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+}
+
+.batch-print-student-list-item-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.batch-print-student-list-item-status.not-viewed {
+  color: var(--muted);
+}
+
+.batch-print-student-list-item-status.needs-review {
+  color: var(--st-pending);
+}
+
+.batch-print-student-list-item-status.reviewed {
+  color: var(--success);
+}
+
+/* Right panel — student details */
+.batch-print-student-details {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.batch-print-student-details-inner {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 0.5rem;
+}
+
+.batch-print-detail-section {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem;
+}
+
+.batch-print-detail-section-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.batch-print-detail-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+@container (min-width: 480px) {
+  .batch-print-detail-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.batch-print-detail-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.batch-print-detail-field.full-width {
+  grid-column: 1 / -1;
+}
+
+.batch-print-detail-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.batch-print-detail-value {
+  font-size: 0.8125rem;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.batch-print-detail-value.missing {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.batch-print-detail-value.has-data {
+  color: var(--success);
+}
+
+.batch-print-validation-table {
+  width: 100%;
+  font-size: 0.8125rem;
+  border-collapse: collapse;
+}
+
+.batch-print-validation-table th {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-bottom: 1px solid var(--line);
+}
+
+.batch-print-validation-table td {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.batch-print-validation-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.batch-print-validation-table .validated {
+  color: var(--success);
+  font-weight: 500;
+}
+
+.batch-print-validation-table .not-validated {
+  color: var(--muted);
+}
+
+.batch-print-out-of-range-warning {
+  margin-top: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.75rem;
+  background: color-mix(in srgb, var(--st-pending) 10%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--st-pending) 40%, var(--line));
+  border-radius: 6px;
+  color: var(--st-pending);
+}
+
+.batch-print-no-validations {
+  margin-top: 0.75rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.batch-print-review-checkbox {
+  margin-top: 1rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.batch-print-review-checkbox label {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.batch-print-review-checkbox input[type="checkbox"] {
+  margin-top: 0.125rem;
+  flex-shrink: 0;
+}
+
+/* Mobile layout adjustments */
+@media (max-width: 900px) {
+  .batch-print-review-content {
+    flex-direction: column;
+  }
+  
+  .batch-print-student-list {
+    width: 100%;
+    max-height: 240px;
+  }
+  
+  .batch-print-student-list-items {
+    max-height: 180px;
+  }
+}
+
+@media (max-width: 640px) {
+  .sjaa-modal-panel.batch-print-review-modal {
+    max-width: 100%;
+    max-height: 100dvh;
+    border-radius: 0;
+    height: 100dvh;
+  }
+  
+  .sjaa-modal-header {
+    border-radius: 0;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  
+  .sjaa-modal-body {
+    padding: 0.75rem;
+  }
+  
+  .batch-print-review-header {
+    padding: 0.625rem 0.75rem;
+  }
+  
+  .batch-print-detail-section {
+    padding: 0.75rem;
+  }
+  
+  .batch-print-student-list {
+    max-height: 200px;
   }
 }
 

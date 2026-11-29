@@ -1,12 +1,11 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, CheckSquare2, Loader2, Printer, Square, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, CheckSquare2, Loader2, Printer, Square, TriangleAlert, AlertCircle, CheckCircle2, Image, FileText, UserRound, MapPin, Phone, Award } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import SelectField from "@/components/select-field";
 import { Modal } from "@/components/modal";
 import type { AdminTemplateConfig, CardValidationSnapshot } from "@/db/schema";
-import { ScaledIdCard } from "@/components/id-card";
 import { idCardDataFromApplication } from "@/lib/id-card-data";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 import { validationGridFor, type ValidationGridRow } from "@/lib/id-validation-grid";
@@ -96,7 +95,7 @@ async function fetchStudentPreview(
   };
 }
 
-function ValidationSummary({
+function ValidationTable({
   rows,
   outOfRange,
   issueYear,
@@ -107,35 +106,31 @@ function ValidationSummary({
 }) {
   const hasValidated = rows.some((row) => row.firstSemester || row.secondSemester);
   return (
-    <section
-      className="rounded-lg border p-3 bg-[var(--elevated)]"
-      style={{ borderColor: "var(--line)" }}
-    >
-      <h4 className="text-xs font-bold text-[var(--ink)] mb-2">Validation summary</h4>
-      <table className="text-xs w-full">
+    <div>
+      <table className="batch-print-validation-table" role="table">
         <thead>
           <tr>
-            <th className="text-left text-muted">School year</th>
-            <th className="text-left text-muted">First semester</th>
-            <th className="text-left text-muted">Second semester</th>
+            <th scope="col">School year</th>
+            <th scope="col">First semester</th>
+            <th scope="col">Second semester</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.schoolYear} className="border-t" style={{ borderColor: "var(--line)" }}>
-              <td className="py-1">{row.label}</td>
-              <td className="py-1">
+            <tr key={row.schoolYear}>
+              <td>{row.label}</td>
+              <td>
                 {row.firstSemester ? (
-                  <span className="text-[var(--success)]">Validated</span>
+                  <span className="validated">Validated</span>
                 ) : (
-                  "Not validated"
+                  <span className="not-validated">Not validated</span>
                 )}
               </td>
-              <td className="py-1">
+              <td>
                 {row.secondSemester ? (
-                  <span className="text-[var(--success)]">Validated</span>
+                  <span className="validated">Validated</span>
                 ) : (
-                  "Not validated"
+                  <span className="not-validated">Not validated</span>
                 )}
               </td>
             </tr>
@@ -143,29 +138,35 @@ function ValidationSummary({
         </tbody>
       </table>
       {outOfRange.length > 0 && (
-        <p className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800" role="status">
+        <p className="batch-print-out-of-range-warning" role="status">
+          <AlertCircle className="inline h-3.5 w-3.5 mr-1.5" aria-hidden />
           {outOfRange.length} validation record{outOfRange.length === 1 ? "" : "s"} recorded outside
           the displayed card history (issue year {issueYear}) and will not appear on the card.
         </p>
       )}
       {!hasValidated && (
-        <p className="mt-2 text-xs text-muted">
+        <p className="batch-print-no-validations">
+          <Info className="inline h-3.5 w-3.5 mr-1.5" aria-hidden />
           No validated semesters are recorded for this student. This does not prevent initial ID
           issuance.
         </p>
       )}
-    </section>
+    </div>
   );
 }
 
-/** Renders the live ID card preview for one application.
- *
- * Remounts when `applicationId` changes (via `key` in the caller) so a previous
- * student's card data is never shown while a different student is selected.
- * Card data, validation records, and the consistency revision are fetched
- * lazily for this student only from the same API request.
- */
-function StudentPreviewCard({
+function Info({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
+    </svg>
+  );
+}
+
+/** Text-based student record review component. Replaces full card preview with structured data. */
+function StudentRecordReview({
   applicationId,
   profile,
   template,
@@ -222,53 +223,191 @@ function StudentPreviewCard({
   if (applicationId === null || !profile) return null;
   if (error) {
     return (
-      <p className="mb-3 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/8 px-3 py-2 text-xs text-[var(--ink)]" role="alert">
+      <div className="mb-3 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/8 px-3 py-2 text-xs text-[var(--ink)]" role="alert">
         <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" aria-hidden />
         {error}
-      </p>
+      </div>
     );
   }
-  if (loading) return <p className="text-xs text-muted">Loading card preview…</p>;
+  if (loading) return <p className="text-xs text-muted">Loading student record…</p>;
   if (!data) return null;
 
   const cardData = idCardDataFromApplication(data, profile);
-  const photoUrl = data.photoStorageKey ? `/api/admin/applications/${applicationId}/photo` : null;
   const grid = validationGridFor(template.schoolYear, profile.gradeLevel, validations);
+  const hasPhoto = Boolean(data.photoStorageKey);
+  const hasSignature = Boolean(data.studentSignatureDataUrl);
 
   return (
-    <section className="mt-4 rounded-xl border p-4 bg-[var(--card)]/50" style={{ borderColor: "var(--line)" }} aria-labelledby="preview-title">
-      <h3 id="preview-title" className="text-sm font-bold text-[var(--ink)] mb-2">
-        ID Card Preview
-      </h3>
-      <p className="text-muted text-xs mb-3">
-        Inspect the actual card for each selected student before creating the batch.
-      </p>
+    <div className="batch-print-student-details-inner" style={{ containerType: "inline-size" }}>
+      {/* A. Student Identity */}
+      <section className="batch-print-detail-section" aria-labelledby="identity-title">
+        <h3 id="identity-title" className="batch-print-detail-section-title">
+          <UserRound className="inline h-4 w-4 mr-2" aria-hidden /> Student Identity
+        </h3>
+        <div className="batch-print-detail-grid">
+          <div className="batch-print-detail-field">
+            <span className="batch-print-detail-label">Full Name</span>
+            <span className="batch-print-detail-value font-semibold">{cardData.fullNameLine}</span>
+          </div>
+          <div className="batch-print-detail-field">
+            <span className="batch-print-detail-label">Application / Control No.</span>
+            <span className="batch-print-detail-value font-mono">{cardData.controlNo}</span>
+          </div>
+          <div className="batch-print-detail-field">
+            <span className="batch-print-detail-label">Student ID / LRN</span>
+            <span className="batch-print-detail-value font-mono">{cardData.studentIdNumber}</span>
+          </div>
+        </div>
+      </section>
 
-      <div className="student-preview-grid" style={{ containerType: "inline-size" }}>
-        <div className="flex flex-col items-center min-w-0">
-          <p className="text-xs text-muted mb-1">Front</p>
-          <ScaledIdCard
-            scale={1.2}
-            variant="front"
-            data={cardData}
-            template={template}
-            photoUrl={photoUrl}
-          />
+      {/* B. Academic Profile */}
+      <section className="batch-print-detail-section" aria-labelledby="academic-title">
+        <h3 id="academic-title" className="batch-print-detail-section-title">
+          <Award className="inline h-4 w-4 mr-2" aria-hidden /> Academic Profile <span className="text-xs font-normal text-muted">(frozen for issuance)</span>
+        </h3>
+        <div className="batch-print-detail-grid">
+          <div className="batch-print-detail-field">
+            <label className="batch-print-detail-label" htmlFor={`review-grade-${applicationId}`}>Current Grade Level</label>
+            <SelectField
+              id={`review-grade-${applicationId}`}
+              className="inp"
+              value={profile.gradeLevel}
+              onChange={(event) => {
+                // This will be handled by parent's updateProfile
+                event.preventDefault();
+              }}
+              disabled
+            >
+              {GRADE_LEVELS.map((gradeLevel) => (
+                <option key={gradeLevel} value={gradeLevel} selected={gradeLevel === profile.gradeLevel}>
+                  {gradeLevel}
+                </option>
+              ))}
+            </SelectField>
+          </div>
+          <div className="batch-print-detail-field">
+            <label className="batch-print-detail-label" htmlFor={`review-strand-${applicationId}`}>Track / Strand</label>
+            <SelectField
+              id={`review-strand-${applicationId}`}
+              className="inp"
+              value={profile.trackStrand ?? ""}
+              disabled={profile.gradeLevel !== "Grade 11" && profile.gradeLevel !== "Grade 12"}
+            >
+              <option value="">Select strand</option>
+              {TRACK_STRANDS.map((strand) => (
+                <option key={strand} value={strand} selected={strand === profile.trackStrand}>
+                  {strand}
+                </option>
+              ))}
+            </SelectField>
+          </div>
+          <div className="batch-print-detail-field full-width">
+            <span className="batch-print-detail-label">Application Grade (original)</span>
+            <span className="batch-print-detail-value">{data.gradeLevel}</span>
+          </div>
+          <div className="batch-print-detail-field full-width">
+            <span className="batch-print-detail-label">Application Strand (original)</span>
+            <span className="batch-print-detail-value">{data.trackStrand ?? "—"}</span>
+          </div>
         </div>
-        <div className="flex flex-col items-center min-w-0">
-          <p className="text-xs text-muted mb-1">Back — validation grid</p>
-          <ScaledIdCard
-            scale={1.2}
-            variant="back"
-            data={cardData}
-            template={template}
-            photoUrl={photoUrl}
-            validations={validations}
-          />
+        <p className="text-xs text-muted mt-2">
+          Changes to grade or strand will invalidate this student&apos;s preview and require a fresh review.
+        </p>
+      </section>
+
+      {/* C. Card Information Status */}
+      <section className="batch-print-detail-section" aria-labelledby="card-info-title">
+        <h3 id="card-info-title" className="batch-print-detail-section-title">
+          <Image className="inline h-4 w-4 mr-2" aria-hidden="true" /> Card Information Status
+        </h3>
+        <div className="batch-print-detail-grid">
+          <div className="batch-print-detail-field">
+            <span className="batch-print-detail-label">Photo</span>
+            <span className={`batch-print-detail-value ${hasPhoto ? "has-data" : "missing"}`}>
+              {hasPhoto ? (
+                <>
+                  <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" aria-hidden /> On file
+                </>
+              ) : (
+                <>
+                  <AlertCircle className="inline h-3.5 w-3.5 mr-1" aria-hidden /> Missing
+                </>
+              )}
+            </span>
+          </div>
+          <div className="batch-print-detail-field">
+            <span className="batch-print-detail-label">Student Signature</span>
+            <span className={`batch-print-detail-value ${hasSignature ? "has-data" : "missing"}`}>
+              {hasSignature ? (
+                <>
+                  <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" aria-hidden /> On file
+                </>
+              ) : (
+                <>
+                  <AlertCircle className="inline h-3.5 w-3.5 mr-1" aria-hidden /> Not provided
+                </>
+              )}
+            </span>
+          </div>
         </div>
-      </div>
-      <ValidationSummary rows={grid.rows} outOfRange={grid.outOfRange} issueYear={template.schoolYear} />
-    </section>
+      </section>
+
+      {/* D. Emergency Contact Information */}
+      <section className="batch-print-detail-section" aria-labelledby="emergency-title">
+        <h3 id="emergency-title" className="batch-print-detail-section-title">
+          <Phone className="inline h-4 w-4 mr-2" aria-hidden /> Emergency Contact Information
+        </h3>
+        <div className="batch-print-detail-grid">
+          <div className="batch-print-detail-field full-width">
+            <span className="batch-print-detail-label">Contact Name</span>
+            <span className="batch-print-detail-value">
+              {data.emergencyContactName ? (
+                <>
+                  <UserRound className="inline h-3.5 w-3.5 mr-1" aria-hidden />
+                  {data.emergencyContactName}
+                </>
+              ) : (
+                <span className="missing">Not provided</span>
+              )}
+            </span>
+          </div>
+          <div className="batch-print-detail-field full-width">
+            <span className="batch-print-detail-label">Contact Phone</span>
+            <span className="batch-print-detail-value">
+              {data.emergencyContactPhone ? (
+                <>
+                  <Phone className="inline h-3.5 w-3.5 mr-1" aria-hidden />
+                  {data.emergencyContactPhone}
+                </>
+              ) : (
+                <span className="missing">Not provided</span>
+              )}
+            </span>
+          </div>
+          <div className="batch-print-detail-field full-width">
+            <span className="batch-print-detail-label">Registered Address</span>
+            <span className="batch-print-detail-value">
+              {data.address ? (
+                <>
+                  <MapPin className="inline h-3.5 w-3.5 mr-1" aria-hidden />
+                  {data.address}
+                </>
+              ) : (
+                <span className="missing">Not provided</span>
+              )}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* E. Semester Validation History */}
+      <section className="batch-print-detail-section" aria-labelledby="validation-title">
+        <h3 id="validation-title" className="batch-print-detail-section-title">
+          <FileText className="inline h-4 w-4 mr-2" aria-hidden /> Semester Validation History
+        </h3>
+        <ValidationTable rows={grid.rows} outOfRange={grid.outOfRange} issueYear={template.schoolYear} />
+      </section>
+    </div>
   );
 }
 
@@ -491,7 +630,7 @@ export default function PrintSelect({
       .map((application) => application.code);
     if (missingReviewCodes.length > 0) {
       setError(
-        `Missing review for: ${missingReviewCodes.slice(0, 5).join(", ")}${missingReviewCodes.length > 5 ? "…" : ""}. Please review each student's card before creating the batch.`,
+        `Missing review for: ${missingReviewCodes.slice(0, 5).join(", ")}${missingReviewCodes.length > 5 ? "…" : ""}. Please review each student's record before creating the batch.`,
       );
       return;
     }
@@ -600,6 +739,13 @@ export default function PrintSelect({
   const hasPrev = previewIndex > 0;
   const hasNext = previewIndex >= 0 && previewIndex < selectedIds.length - 1;
 
+  // Determine review status for each selected student
+  const getReviewStatus = (studentId: number) => {
+    const revision = previewRevisions.get(studentId);
+    if (revision === undefined) return "not-viewed" as const;
+    return reviewedRevisions.get(studentId) === revision ? "reviewed" : "needs-review";
+  };
+
   return (
     <section>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--card)]/60 px-5 py-3.5">
@@ -693,239 +839,219 @@ export default function PrintSelect({
         </div>
       )}
 
-      {/* Batch summary confirmation */}
+      {/* Batch summary confirmation — new master-detail workspace */}
       {confirmOpen && (
         <Modal
           isOpen={confirmOpen}
           onClose={() => setConfirmOpen(false)}
           title="Confirm Batch Print"
           size="xl"
+          panelClassName="batch-print-review-modal"
           preventCloseWhileBusy={busy}
           showCloseButton={true}
         >
-          <div className="space-y-4">
-            <p className="text-muted text-xs leading-relaxed">
-              You are about to create a print batch for <strong>{selected.size}</strong> ID card
-              {selected.size === 1 ? "" : "s"} for issue year <strong>{issueSchoolYear}</strong>. This will:
-            </p>
-            <ul className="list-inside list-disc text-xs leading-relaxed" style={{ color: "var(--muted)" }}>
-              <li>save the confirmed academic profile and current semester-validation snapshot for each card</li>
-              <li>use the active template version without changing the original application data</li>
-              <li>keep the existing one-initial-print-per-application restriction</li>
-            </ul>
-            <p className="text-xs font-semibold text-[var(--ink)]">Confirm each current academic profile against official school information:</p>
-
-            {/* Review indicator */}
-            <div className="rounded-lg border p-3 bg-[var(--elevated)]" style={{ borderColor: "var(--line)" }}>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-xs font-semibold text-[var(--ink)]">
-                  Reviewed {reviewedCount} of {selectedRows.length} students
-                </span>
-                {selectedRows.length > 0 && reviewedCount < selectedRows.length && (
-                  <span className="text-xs text-[var(--ink)]">
-                    ({selectedRows.length - reviewedCount} still need review)
+          <div className="batch-print-review-workspace" style={{ containerType: "inline-size" }}>
+            {/* Persistent header with batch summary */}
+            <header className="batch-print-review-header">
+              <div className="batch-print-review-header-info">
+                <div className="batch-print-review-stats">
+                  <span className="batch-print-review-stat">
+                    <span className="batch-print-review-stat-value">{selected.size}</span>
+                    <span className="batch-print-review-stat-separator">/</span>
+                    <span>{selectedRows.length}</span>
+                    <span>students selected</span>
                   </span>
-                )}
-              </div>
-              {selectedRows.length > 0 && reviewedCount < selectedRows.length && (
-                <p className="text-xs text-muted mb-2">
-                  Every selected student must have their card previewed and reviewed before the batch can be created.
-                </p>
-              )}
-            </div>
-
-            {/* ID card preview for the currently inspected student */}
-            {selectedRows.length > 0 && (
-              <>
-                <div className="flex flex-wrap items-center gap-2 mb-3">
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    disabled={!hasPrev}
-                    onClick={() => selectStudent(selectedIds[previewIndex - 1])}
-                  >
-                    <ChevronLeft className="h-4 w-4" aria-hidden /> Previous student
-                  </button>
-                  <SelectField
-                    id="preview_student"
-                    className="inp"
-                    value={String(previewedStudentId)}
-                    onChange={(event) => selectStudent(Number(event.target.value))}
-                    aria-label="Select student to preview"
-                  >
-                    {selectedRows.map((r) => (
-                      <option key={r.id} value={String(r.id)}>
-                        {r.name} · {r.code}
-                      </option>
-                    ))}
-                  </SelectField>
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    disabled={!hasNext}
-                    onClick={() => selectStudent(selectedIds[previewIndex + 1])}
-                  >
-                    Next student <ChevronRight className="h-4 w-4" aria-hidden />
-                  </button>
-                  <span className="text-xs text-muted">
-                    Previewing student {previewIndex + 1} of {selectedRows.length}
+                  <span className="batch-print-review-stat-separator" aria-hidden>·</span>
+                  <span className="batch-print-review-stat">
+                    <span className="batch-print-review-stat-value text-[var(--success)]">{reviewedCount}</span>
+                    <span className="batch-print-review-stat-separator">of</span>
+                    <span>{selectedRows.length}</span>
+                    <span>reviewed</span>
+                  </span>
+                  <span className="batch-print-review-stat-separator" aria-hidden>·</span>
+                  <span className="batch-print-review-stat">
+                    Issue year <span className="batch-print-review-stat-value">{issueSchoolYear}</span>
                   </span>
                 </div>
+                <span className="batch-print-review-template">Template v{templateVersion}</span>
+              </div>
+              {selectedRows.length > 0 && reviewedCount < selectedRows.length && (
+                <p className="text-xs text-muted">
+                  {selectedRows.length - reviewedCount} student{selectedRows.length - reviewedCount === 1 ? "" : "s"} still need review
+                </p>
+              )}
+            </header>
 
-                {currentStudent && (
-                  <div className="flex items-center gap-2 mb-3">
-                    <span className="font-mono font-semibold text-xs">{currentStudent.code}</span>
-                    <span className="text-sm font-semibold text-[var(--ink)] truncate max-w-xs">
-                      {currentStudent.name}
-                    </span>
-                  </div>
-                )}
-
-                {/* keyed so the preview remounts (and refetches) when the student changes */}
-                <StudentPreviewCard
-                  key={String(previewedStudentId)}
-                  applicationId={currentStudent?.id ?? null}
-                  profile={currentProfile}
-                  template={template}
-                  templateVersion={templateVersion}
-                  previewGeneration={previewGeneration}
-                  onRevisionChange={handleRevisionChange}
-                  onTemplateMismatch={handleTemplateMismatch}
-                />
-
-                {currentStudent && currentRevision && currentIsReviewed && (
-                  <p className="mt-2 text-xs text-[var(--success)]" role="status">
-                    {currentStudent.code} reviewed against revision loaded from server.
-                  </p>
-                )}
-                {currentStudent && currentRevision && !currentIsReviewed && (
-                  <label className="mt-3 flex items-start gap-2 text-xs leading-relaxed cursor-pointer" onClick={(e) => { e.stopPropagation(); handleReviewToggle(currentStudent.id); }}>
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-4 w-4"
-                      checked={currentIsReviewed}
-                      onChange={(event) => handleReviewToggle(currentStudent.id)}
-                    />
-                    <span>
-                      I have checked this student&apos;s card front, back, and validation marks against official school information.
-                    </span>
-                  </label>
-                )}
-                {currentStudent && !currentRevision && (
-                  <p className="mt-3 text-xs text-muted">
-                    Load the card preview above before marking this student as reviewed.
-                  </p>
-                )}
-              </>
-            )}
-            <div className="max-h-64 space-y-2.5 overflow-y-auto rounded-lg border p-3" style={{ borderColor: "var(--line)" }}>
-              {selectedRows.map((r) => {
-                const hasRevision = previewRevisions.has(r.id);
-                const revision = previewRevisions.get(r.id);
-                const isReviewed = revision !== undefined && reviewedRevisions.get(r.id) === revision;
-                return (
-                  <div key={r.id} className="grid items-center gap-3 rounded-lg border p-3 sm:grid-cols-[minmax(180px,1fr)_160px_220px_120px]" style={{ borderColor: "var(--line)" }}>
-                    <div className="min-w-0 text-xs">
-                      <span className="font-mono font-semibold text-[var(--ink)]">{r.code}</span>
-                      <p className="text-muted mt-0.5 truncate">{r.name}</p>
-                    </div>
-                    <div>
-                      <label className="lbl" htmlFor={`issue-grade-${r.id}`}>Current grade</label>
-                      <SelectField
-                        id={`issue-grade-${r.id}`}
-                        className="inp"
-                        value={(profiles[r.id]?.gradeLevel ?? r.gradeLevel)}
-                        onChange={(event) => {
-                          const gradeLevel = event.target.value;
-                          updateProfile(r.id, {
-                            gradeLevel,
-                            trackStrand: gradeLevel === "Grade 11" || gradeLevel === "Grade 12"
-                              ? profiles[r.id]?.trackStrand ?? r.trackStrand
-                              : null,
-                          });
-                        }}
+            {/* Main content: master-detail layout */}
+            <div className="batch-print-review-content">
+              {/* Left panel — Student list */}
+              <aside className="batch-print-student-list" aria-label="Selected students">
+                <div className="batch-print-student-list-header">Students to Review</div>
+                <div className="batch-print-student-list-items" role="listbox" aria-label="Select a student to review">
+                  {selectedRows.map((r) => {
+                    const status = getReviewStatus(r.id);
+                    const isActive = previewedStudentId === r.id;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        className={`batch-print-student-list-item ${isActive ? "active" : ""} ${status}`}
+                        onClick={() => selectStudent(r.id)}
+                        role="option"
+                        aria-selected={isActive}
+                        aria-label={`${r.name} (${r.code}) - ${status === "reviewed" ? "Reviewed" : status === "needs-review" ? "Needs review" : "Not viewed"}`}
                       >
-                        {GRADE_LEVELS.map((gradeLevel) => <option key={gradeLevel} value={gradeLevel}>{gradeLevel}</option>)}
-                      </SelectField>
-                    </div>
-                    <div>
-                      <label className="lbl" htmlFor={`issue-strand-${r.id}`}>Current strand</label>
-                      <SelectField
-                        id={`issue-strand-${r.id}`}
-                        className="inp"
-                        value={profiles[r.id]?.trackStrand ?? r.trackStrand ?? ""}
-                        disabled={(profiles[r.id]?.gradeLevel ?? r.gradeLevel) !== "Grade 11" && (profiles[r.id]?.gradeLevel ?? r.gradeLevel) !== "Grade 12"}
-                        onChange={(event) => updateProfile(r.id, { trackStrand: event.target.value || null })}
+                        <span className="batch-print-student-list-item-name truncate">{r.name}</span>
+                        <div className="batch-print-student-list-item-meta">
+                          <span className="batch-print-student-list-item-code">{r.code}</span>
+                          <span className="batch-print-student-list-item-grade">{r.gradeLevel}</span>
+                          <span className="batch-print-student-list-item-status {status}">
+                            {status === "reviewed" && <CheckCircle2 className="h-3 w-3" aria-hidden />}
+                            {status === "needs-review" && <AlertCircle className="h-3 w-3" aria-hidden />}
+                            {status === "not-viewed" && <span>●</span>}
+                            {status === "reviewed" && "Reviewed"}
+                            {status === "needs-review" && "Needs review"}
+                            {status === "not-viewed" && "Not viewed"}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </aside>
+
+              {/* Right panel — Student details */}
+              <div className="batch-print-student-details">
+                {selectedRows.length > 0 && (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2 mb-2">
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={!hasPrev}
+                        onClick={() => selectStudent(selectedIds[previewIndex - 1])}
                       >
-                        <option value="">Select strand</option>
-                        {TRACK_STRANDS.map((strand) => <option key={strand} value={strand}>{strand}</option>)}
+                        <ChevronLeft className="h-4 w-4" aria-hidden /> Previous
+                      </button>
+                      <SelectField
+                        id="preview_student"
+                        className="inp flex-1 min-w-0"
+                        value={String(previewedStudentId)}
+                        onChange={(event) => selectStudent(Number(event.target.value))}
+                        aria-label="Select student to review"
+                      >
+                        {selectedRows.map((r) => (
+                          <option key={r.id} value={String(r.id)}>
+                            {r.name} · {r.code}
+                          </option>
+                        ))}
                       </SelectField>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={!hasNext}
+                        onClick={() => selectStudent(selectedIds[previewIndex + 1])}
+                      >
+                        Next <ChevronRight className="h-4 w-4" aria-hidden />
+                      </button>
+                      <span className="text-xs text-muted">
+                        Reviewing student {previewIndex + 1} of {selectedRows.length}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <label className="lbl text-xs" htmlFor={`review-${r.id}`}>Reviewed</label>
-                      <input
-                        type="checkbox"
-                        id={`review-${r.id}`}
-                        className="h-4 w-4"
-                        checked={isReviewed}
-                        disabled={!hasRevision}
-                        onChange={() => handleReviewToggle(r.id)}
-                        title={!hasRevision ? "Preview the card first before reviewing." : undefined}
-                      />
-                      {!hasRevision && (
-                        <span className="text-xs text-muted" title="Preview the card first before reviewing.">
-                          preview needed
+
+                    {currentStudent && (
+                      <div className="flex items-center gap-2 mb-3">
+                        <span className="font-mono font-semibold text-xs">{currentStudent.code}</span>
+                        <span className="text-sm font-semibold text-[var(--ink)] truncate max-w-xs">
+                          {currentStudent.name}
                         </span>
-                      )}
-                      {hasRevision && (
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-sm"
-                          onClick={() => refreshPreview(r.id)}
-                          disabled={busy}
-                          title="Refresh this student's preview"
-                        >
-                          Refresh
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                        {currentStudent.approvedAt && (
+                          <span className="text-xs text-muted">
+                            Approved {new Date(currentStudent.approvedAt).toLocaleDateString("en-PH", { month: "short", day: "2-digit", year: "numeric" })}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* keyed so the review remounts (and refetches) when the student changes */}
+                    <StudentRecordReview
+                      key={String(previewedStudentId)}
+                      applicationId={currentStudent?.id ?? null}
+                      profile={currentProfile}
+                      template={template}
+                      templateVersion={templateVersion}
+                      previewGeneration={previewGeneration}
+                      onRevisionChange={handleRevisionChange}
+                      onTemplateMismatch={handleTemplateMismatch}
+                    />
+
+                    {currentStudent && currentRevision && currentIsReviewed && (
+                      <p className="mt-2 text-xs text-[var(--success)]" role="status">
+                        {currentStudent.code} reviewed against revision loaded from server.
+                      </p>
+                    )}
+                    {currentStudent && currentRevision && !currentIsReviewed && (
+                      <label className="batch-print-review-checkbox" onClick={(e) => { e.stopPropagation(); handleReviewToggle(currentStudent.id); }}>
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 h-4 w-4"
+                          checked={currentIsReviewed}
+                          onChange={(event) => handleReviewToggle(currentStudent.id)}
+                        />
+                        <span>
+                          I verified this student&apos;s displayed information, academic profile, emergency-contact details, and semester-validation history against official school records.
+                        </span>
+                      </label>
+                    )}
+                    {currentStudent && !currentRevision && (
+                      <p className="mt-3 text-xs text-muted">
+                        Load the student record above before marking this student as reviewed.
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
-            <label className="mt-3 flex items-start gap-2 text-xs leading-relaxed">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4"
-                checked={profilesConfirmed}
-                onChange={(event) => setProfilesConfirmed(event.target.checked)}
-              />
-              <span>I verified each displayed grade and SHS strand against official school enrollment information. These values will be frozen for this card issuance.</span>
-            </label>
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn btn-outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-gold"
-                onClick={createBatch}
-                disabled={busy || !profilesConfirmed || !profilesValid || !allRevisionsLoaded || !allReviewed}
-              >
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
-                Confirm & Print
-              </button>
-              {!allReviewed && (
+
+            {/* Persistent footer with actions */}
+            <footer className="batch-print-review-header" style={{ marginTop: "auto", borderRadius: "8px 8px 0 0", borderBottom: "none" }}>
+              <label className="flex items-start gap-2 text-xs leading-relaxed cursor-pointer flex-1 min-w-[280px]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4"
+                  checked={profilesConfirmed}
+                  onChange={(event) => setProfilesConfirmed(event.target.checked)}
+                  disabled={!profilesValid}
+                />
+                <span>
+                  I verified each displayed grade and SHS strand against official school enrollment information. These values will be frozen for this card issuance.
+                </span>
+              </label>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button type="button" className="btn btn-outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
+                  Cancel
+                </button>
                 <button
                   type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={refreshAllPreviews}
-                  disabled={busy}
+                  className="btn btn-gold"
+                  onClick={createBatch}
+                  disabled={busy || !profilesConfirmed || !profilesValid || !allRevisionsLoaded || !allReviewed}
                 >
-                  Refresh all previews
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
+                  Confirm & Print
                 </button>
-              )}
-            </div>
+                {!allReviewed && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={refreshAllPreviews}
+                    disabled={busy}
+                  >
+                    Refresh all
+                  </button>
+                )}
+              </div>
+            </footer>
           </div>
         </Modal>
       )}
