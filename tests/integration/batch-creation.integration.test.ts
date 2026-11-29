@@ -502,6 +502,22 @@ test("B: stale validation status -> 409 preview_stale, no batch, no items, no au
   const beforeItems = await countRows(printBatchItems);
   const beforeAudit = await countAuditBatchCreated();
 
+  // Capture the original validation state so it can be restored exactly.
+  const [origValidation] = await db
+    .select({
+      status: studentTermValidations.status,
+      validatedAt: studentTermValidations.validatedAt,
+      validatedByAdminId: studentTermValidations.validatedByAdminId,
+      reason: studentTermValidations.reason,
+    })
+    .from(studentTermValidations)
+    .where(
+      and(
+        eq(studentTermValidations.studentApplicationId, app1Id),
+        eq(studentTermValidations.academicTermId, firstSemester2627Id),
+      ),
+    );
+
   try {
     // Change app1's validation status after preview revision was computed.
     await db
@@ -535,16 +551,24 @@ test("B: stale validation status -> 409 preview_stale, no batch, no items, no au
     assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
     assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
   } finally {
-    // Restore the validation change even if an assertion or database operation fails.
-    await db
-      .update(studentTermValidations)
-      .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
-      .where(
-        and(
-          eq(studentTermValidations.studentApplicationId, app1Id),
-          eq(studentTermValidations.academicTermId, firstSemester2627Id),
-        ),
-      );
+    // Restore the original validation state exactly (status, timestamp, admin,
+    // reason), not assumed hardcoded values.
+    if (origValidation) {
+      await db
+        .update(studentTermValidations)
+        .set({
+          status: origValidation.status,
+          validatedAt: origValidation.validatedAt,
+          validatedByAdminId: origValidation.validatedByAdminId,
+          reason: origValidation.reason,
+        })
+        .where(
+          and(
+            eq(studentTermValidations.studentApplicationId, app1Id),
+            eq(studentTermValidations.academicTermId, firstSemester2627Id),
+          ),
+        );
+    }
   }
 });
 
@@ -754,37 +778,41 @@ test("H: already-batched application -> 409 already_printed, no new batch/items/
    ======================================================================== */
 
 test("E: application with no validations -> batch creation succeeds, empty validations array", async () => {
-  // Create an approved application with zero validation records
-  const [noValApp] = await db
-    .insert(studentApplications)
-    .values({
-      applicationCode: "SJAA-26-NOVAL01",
-      studentIdNumber: "20260005",
-      firstName: "Eve",
-      middleName: null,
-      lastName: "NoValidations",
-      suffix: null,
-      gradeLevel: "Grade 10",
-      trackStrand: null,
-      emergencyContactName: "Parent Eve",
-      emergencyContactPhone: "09170000005",
-      address: "555 NoVal St, Manila",
-      studentSignatureDataUrl: null,
-      photoStorageKey: null,
-      status: "approved",
-      approvedAt: new Date("2026-09-01T08:00:00.000Z"),
-    })
-    .$returningId();
-
-  const profile = makeProfile("Grade 10", null);
-  const revision = await computeExpectedRevision(noValApp.id, profile);
-
-  const beforeBatches = await countRows(printBatches);
-  const beforeAudit = await countAuditBatchCreated();
-
+  // Track fixture IDs so cleanup can run even if setup fails partway through.
+  let noValAppId: number | null = null;
   let noValBatchId: number | null = null;
+  let originalError: unknown = null;
 
   try {
+    // Create an approved application with zero validation records.
+    const [noValApp] = await db
+      .insert(studentApplications)
+      .values({
+        applicationCode: "SJAA-26-NOVAL01",
+        studentIdNumber: "20260005",
+        firstName: "Eve",
+        middleName: null,
+        lastName: "NoValidations",
+        suffix: null,
+        gradeLevel: "Grade 10",
+        trackStrand: null,
+        emergencyContactName: "Parent Eve",
+        emergencyContactPhone: "09170000005",
+        address: "555 NoVal St, Manila",
+        studentSignatureDataUrl: null,
+        photoStorageKey: null,
+        status: "approved",
+        approvedAt: new Date("2026-09-01T08:00:00.000Z"),
+      })
+      .$returningId();
+    noValAppId = noValApp.id;
+
+    const profile = makeProfile("Grade 10", null);
+    const revision = await computeExpectedRevision(noValApp.id, profile);
+
+    const beforeBatches = await countRows(printBatches);
+    const beforeAudit = await countAuditBatchCreated();
+
     const result = await createBatch(
       [noValApp.id],
       new Map([[noValApp.id, profile]]),
@@ -812,19 +840,51 @@ test("E: application with no validations -> batch creation succeeds, empty valid
     const afterAudit = await countAuditBatchCreated();
     assert.equal(afterBatches, beforeBatches + 1);
     assert.equal(afterAudit, beforeAudit + 1);
+  } catch (err) {
+    originalError = err;
+    throw err;
   } finally {
     // Targeted cleanup: only the batch created by this test, its items, its
-    // audit entry, and the no-validation application. Never delete batches
-    // belonging to other tests.
-    if (noValBatchId !== null) {
-      await db.delete(printBatchItems).where(eq(printBatchItems.batchId, noValBatchId));
-      await db.delete(printBatches).where(eq(printBatches.id, noValBatchId));
-      await db
-        .delete(auditLogs)
-        .where(and(eq(auditLogs.action, "batch.created"), eq(auditLogs.entityId, String(noValBatchId))));
+    // audit entry, and the application. Never delete batches belonging to
+    // other tests. Cleanup errors do not conceal the original test failure.
+    let cleanupError: unknown = null;
+    try {
+      if (noValBatchId !== null) {
+        await db.delete(printBatchItems).where(eq(printBatchItems.batchId, noValBatchId));
+        await db.delete(printBatches).where(eq(printBatches.id, noValBatchId));
+        await db
+          .delete(auditLogs)
+          .where(and(eq(auditLogs.action, "batch.created"), eq(auditLogs.entityId, String(noValBatchId))));
+      }
+    } catch (err) {
+      cleanupError = err;
     }
-    await db.delete(studentTermValidations).where(eq(studentTermValidations.studentApplicationId, noValApp.id));
-    await db.delete(studentApplications).where(eq(studentApplications.id, noValApp.id));
+    if (noValAppId !== null) {
+      try {
+        await db.delete(studentTermValidations).where(eq(studentTermValidations.studentApplicationId, noValAppId));
+        await db.delete(studentApplications).where(eq(studentApplications.id, noValAppId));
+      } catch (err) {
+        if (cleanupError === null) {
+          cleanupError = err;
+        } else {
+          cleanupError = new Error(
+            `Cleanup failed: ${(cleanupError as Error)?.message}; also: ${(err as Error)?.message}`,
+          );
+        }
+      }
+    }
+
+    if (originalError !== null) {
+      if (cleanupError !== null) {
+        throw new Error(
+          `Original test failure: ${(originalError as Error)?.message}; cleanup also failed: ${(cleanupError as Error)?.message}`,
+        );
+      }
+      throw originalError;
+    }
+    if (cleanupError !== null) {
+      throw cleanupError;
+    }
   }
 });
 
@@ -878,23 +938,135 @@ test("F: deleted/missing application -> 409 records_missing, no batch", async ()
 
 /* ========================================================================
    G. Transaction atomicity: rejected requests leave DB unchanged
+   ========================================================================
+
+   Uses dedicated unbatched fixtures so the test never depends on deleting
+   existing batch records created by test D. One fixture's validation data is
+   changed after its preview revision is generated; the other is unaffected.
+   Together they demonstrate that one stale student prevents an entire
+   two-student batch from being created.
    ======================================================================== */
 
 test("G: stale revision leaves no partial batch or audit", async () => {
-  try {
-    // Clean up any batch items from prior tests for these apps (targeted only).
-    await db.delete(printBatchItems).where(inArray(printBatchItems.applicationId, [app1Id, app2Id]));
+  // Dedicated unbatched fixtures for the atomicity scenario.
+  let gaApp1Id: number | null = null;
+  let gaApp2Id: number | null = null;
+  let gaApp1Code = "";
+  let gaApp2Code = "";
+  let gaOriginalValidation: {
+    status: string;
+    validatedAt: Date | null;
+    validatedByAdminId: number | null;
+    reason: string | null;
+  } | null = null;
 
-    // Make app2's revision stale by changing a validation
-    await db
-      .update(studentTermValidations)
-      .set({ status: "revoked", validatedAt: null, validatedByAdminId: null, reason: "Stale test." })
+  try {
+    // Create two dedicated approved applications with current preview revisions.
+    const gaApps = await db
+      .insert(studentApplications)
+      .values([
+        {
+          applicationCode: "SJAA-26-GA001",
+          studentIdNumber: "20260021",
+          firstName: "Atomic",
+          middleName: null,
+          lastName: "One",
+          suffix: null,
+          gradeLevel: "Grade 10",
+          trackStrand: null,
+          emergencyContactName: "Parent Atomic",
+          emergencyContactPhone: "0917000021",
+          address: "21 Atomic St, Manila",
+          studentSignatureDataUrl: null,
+          photoStorageKey: null,
+          status: "approved",
+          approvedAt: new Date("2026-09-01T08:00:00.000Z"),
+        },
+        {
+          applicationCode: "SJAA-26-GA002",
+          studentIdNumber: "20260022",
+          firstName: "Atomic",
+          middleName: null,
+          lastName: "Two",
+          suffix: null,
+          gradeLevel: "Grade 10",
+          trackStrand: null,
+          emergencyContactName: "Parent Atomic",
+          emergencyContactPhone: "0917000022",
+          address: "22 Atomic St, Manila",
+          studentSignatureDataUrl: null,
+          photoStorageKey: null,
+          status: "approved",
+          approvedAt: new Date("2026-09-01T08:00:00.000Z"),
+        },
+      ])
+      .$returningId();
+
+    [gaApp1Id, gaApp2Id] = gaApps.map((a) => a.id);
+
+    const gaCodeRows = await db
+      .select({ id: studentApplications.id, applicationCode: studentApplications.applicationCode })
+      .from(studentApplications)
+      .where(inArray(studentApplications.id, [gaApp1Id!, gaApp2Id!]));
+    const gaCodeById = new Map(gaCodeRows.map((r) => [r.id, r.applicationCode]));
+    gaApp1Code = gaCodeById.get(gaApp1Id!)!;
+    gaApp2Code = gaCodeById.get(gaApp2Id!)!;
+
+    // Give both applications a validation record for the first semester.
+    await db.insert(studentTermValidations).values([
+      {
+        studentApplicationId: gaApp1Id!,
+        academicTermId: firstSemester2627Id,
+        status: "validated",
+        gradeLevelAtValidation: "Grade 9",
+        trackStrandAtValidation: null,
+        validatedAt: new Date("2026-01-15T08:00:00.000Z"),
+        validatedByAdminId: adminId,
+        source: "digital",
+        physicalValidatedOn: null,
+      },
+      {
+        studentApplicationId: gaApp2Id!,
+        academicTermId: firstSemester2627Id,
+        status: "validated",
+        gradeLevelAtValidation: "Grade 9",
+        trackStrandAtValidation: null,
+        validatedAt: new Date("2026-01-15T08:00:00.000Z"),
+        validatedByAdminId: adminId,
+        source: "digital",
+        physicalValidatedOn: null,
+      },
+    ]);
+
+    const gaProfile1 = makeProfile("Grade 10", null);
+    const gaProfile2 = makeProfile("Grade 10", null);
+    const gaRevision1 = await computeExpectedRevision(gaApp1Id!, gaProfile1);
+    const gaRevision2 = await computeExpectedRevision(gaApp2Id!, gaProfile2);
+    const gaProfiles = new Map([
+      [gaApp1Id!, gaProfile1],
+      [gaApp2Id!, gaProfile2],
+    ]);
+    const gaRevisions = new Map([
+      [gaApp1Id!, gaRevision1],
+      [gaApp2Id!, gaRevision2],
+    ]);
+
+    // Capture the original validation state of the first fixture.
+    const [gaOrig] = await db
+      .select({
+        status: studentTermValidations.status,
+        validatedAt: studentTermValidations.validatedAt,
+        validatedByAdminId: studentTermValidations.validatedByAdminId,
+        reason: studentTermValidations.reason,
+      })
+      .from(studentTermValidations)
       .where(
         and(
-          eq(studentTermValidations.studentApplicationId, app2Id),
+          eq(studentTermValidations.studentApplicationId, gaApp1Id!),
           eq(studentTermValidations.academicTermId, firstSemester2627Id),
         ),
       );
+    gaOriginalValidation = gaOrig!;
 
     const beforeCounts = {
       batches: await countRows(printBatches),
@@ -902,17 +1074,33 @@ test("G: stale revision leaves no partial batch or audit", async () => {
       audit: await countAuditBatchCreated(),
     };
 
+    // Make the first application's validation stale after the preview revision
+    // was generated.
+    await db
+      .update(studentTermValidations)
+      .set({ status: "revoked", validatedAt: null, validatedByAdminId: null, reason: "Stale test." })
+      .where(
+        and(
+          eq(studentTermValidations.studentApplicationId, gaApp1Id!),
+          eq(studentTermValidations.academicTermId, firstSemester2627Id),
+        ),
+      );
+
     const result = await createBatch(
-      [app1Id, app2Id],
-      profiles,
-      revisions, // app2's revision is now stale
+      [gaApp1Id!, gaApp2Id!],
+      gaProfiles,
+      gaRevisions,
       templateVersion,
       adminId,
       "127.0.0.1",
     );
 
-    assert.ok("error" in result);
+    assert.ok("error" in result, "Expected error result");
     assert.equal(result.code, "preview_stale");
+    assert.ok(
+      result.staleApplicationCodes && result.staleApplicationCodes.includes(gaApp1Code),
+      "Stale application code should be identified",
+    );
 
     const afterCounts = {
       batches: await countRows(printBatches),
@@ -920,31 +1108,63 @@ test("G: stale revision leaves no partial batch or audit", async () => {
       audit: await countAuditBatchCreated(),
     };
 
-    assert.equal(afterCounts.batches, beforeCounts.batches);
-    assert.equal(afterCounts.items, beforeCounts.items);
-    assert.equal(afterCounts.audit, beforeCounts.audit);
-
-    // Revert
-    await db
-      .update(studentTermValidations)
-      .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
-      .where(
-        and(
-          eq(studentTermValidations.studentApplicationId, app2Id),
-          eq(studentTermValidations.academicTermId, firstSemester2627Id),
-        ),
-      );
+    assert.equal(afterCounts.batches, beforeCounts.batches, "No batch row should be inserted");
+    assert.equal(afterCounts.items, beforeCounts.items, "No batch-item rows should be inserted");
+    assert.equal(afterCounts.audit, beforeCounts.audit, "No audit entry should be inserted");
   } finally {
-    // Restore app2's validation even if the test failed, so later tests are not affected.
-    await db
-      .update(studentTermValidations)
-      .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
-      .where(
-        and(
-          eq(studentTermValidations.studentApplicationId, app2Id),
-          eq(studentTermValidations.academicTermId, firstSemester2627Id),
-        ),
-      );
+    // Restore the original validation state exactly (status, timestamp, admin,
+    // reason), not assumed hardcoded values.
+    if (gaApp1Id !== null && gaOriginalValidation !== null) {
+      try {
+        await db
+          .update(studentTermValidations)
+          .set({
+            status: gaOriginalValidation.status as "validated" | "not_enrolled" | "exempt" | "revoked",
+            validatedAt: gaOriginalValidation.validatedAt,
+            validatedByAdminId: gaOriginalValidation.validatedByAdminId,
+            reason: gaOriginalValidation.reason,
+          })
+          .where(
+            and(
+              eq(studentTermValidations.studentApplicationId, gaApp1Id),
+              eq(studentTermValidations.academicTermId, firstSemester2627Id),
+            ),
+          );
+      } catch {
+        // Best-effort restore; do not mask the original test failure.
+      }
+    }
+
+    // Delete only the dedicated fixtures and their validation records.
+    const gaFixtureIds: number[] = [];
+    if (gaApp1Id !== null) gaFixtureIds.push(gaApp1Id);
+    if (gaApp2Id !== null) gaFixtureIds.push(gaApp2Id);
+    if (gaFixtureIds.length > 0) {
+      // Capture batch IDs referenced by these fixtures before removing items.
+      const gaBatchRows = await db
+        .select({ batchId: printBatchItems.batchId })
+        .from(printBatchItems)
+        .where(inArray(printBatchItems.applicationId, gaFixtureIds));
+      const gaBatchIds = [...new Set(gaBatchRows.map((r) => r.batchId))];
+
+      await db.delete(printBatchItems).where(inArray(printBatchItems.applicationId, gaFixtureIds));
+      if (gaBatchIds.length > 0) {
+        await db.delete(printBatches).where(inArray(printBatches.id, gaBatchIds));
+        await db
+          .delete(auditLogs)
+          .where(
+            and(
+              eq(auditLogs.action, "batch.created"),
+              inArray(
+                auditLogs.entityId,
+                gaBatchIds.map((id) => String(id)),
+              ),
+            ),
+          );
+      }
+      await db.delete(studentTermValidations).where(inArray(studentTermValidations.studentApplicationId, gaFixtureIds));
+      await db.delete(studentApplications).where(inArray(studentApplications.id, gaFixtureIds));
+    }
   }
 });
 

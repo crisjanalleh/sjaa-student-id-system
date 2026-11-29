@@ -15,6 +15,7 @@
     "test:crypto": "tsx --test tests/crypto.test.ts",
     "test:email": "tsx scripts/test-email.ts",
     "test:batch-integration": "node scripts/run-batch-integration.mjs",
+    "test:db-url": "node --test tests/validate-test-url.test.mjs",
     "db:migrate:orientation": "tsx scripts/migrate-template-orientation.ts",
     "db:migrate:portrait-template": "tsx scripts/migrate-portrait-template.ts",
     "db:migrate:student-signature": "tsx scripts/migrate-student-signature.ts",

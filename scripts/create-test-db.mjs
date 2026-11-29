@@ -23,15 +23,57 @@ async function main() {
     database: "mysql",
   });
 
-  const conn = await adminPool.getConnection();
+  let conn = null;
+  let cleanupError = null;
+  let originalError = null;
+
   try {
-    // dbName is validated against an identifier regex by the shared validator,
-    // so backtick interpolation is safe from SQL injection.
-    await conn.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
-    console.log(`Created test database: ${dbName}`);
+    conn = await adminPool.getConnection();
+    try {
+      // dbName is validated against an identifier regex by the shared validator,
+      // so backtick interpolation is safe from SQL injection.
+      await conn.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
+      console.log(`Created test database: ${dbName}`);
+    } catch (err) {
+      originalError = err;
+      throw err;
+    }
+  } catch (err) {
+    originalError = err;
+    throw err;
   } finally {
-    conn.release();
-    await adminPool.end();
+    // Release the connection only if it was successfully acquired.
+    if (conn !== null) {
+      try {
+        conn.release();
+      } catch (err) {
+        cleanupError = err;
+      }
+    }
+    // Always end the pool.
+    try {
+      await adminPool.end();
+    } catch (err) {
+      if (cleanupError === null) {
+        cleanupError = err;
+      } else {
+        cleanupError = new Error(
+          `Cleanup failed: ${cleanupError.message}; also: ${err.message}`,
+        );
+      }
+    }
+    // Ensure a cleanup failure does not silently conceal the original error.
+    if (originalError !== null) {
+      if (cleanupError !== null) {
+        throw new Error(
+          `Original error: ${originalError.message}; cleanup also failed: ${cleanupError.message}`,
+        );
+      }
+      throw originalError;
+    }
+    if (cleanupError !== null) {
+      throw cleanupError;
+    }
   }
 }
 

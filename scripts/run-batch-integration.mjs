@@ -17,8 +17,6 @@ const createTestDb = path.join(root, "scripts", "create-test-db.mjs");
 const integrationTest = path.join(root, "tests", "integration", "batch-creation.integration.test.ts");
 const integrationTsconfig = path.join(root, "tsconfig.integration.json");
 
-const TEST_DB_SUFFIX = "_test";
-
 function fail(message) {
   console.error(message);
   process.exit(1);

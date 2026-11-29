@@ -50,7 +50,12 @@ export function validateTestDatabaseUrl(raw) {
   }
 
   const pathname = parsed.pathname || "";
-  const dbName = decodeURIComponent(pathname.slice(1));
+  let dbName;
+  try {
+    dbName = decodeURIComponent(pathname.slice(1));
+  } catch {
+    throw new Error("TEST_DATABASE_URL contains malformed percent encoding in the database name.");
+  }
   if (!dbName) {
     throw new Error("TEST_DATABASE_URL must name a database.");
   }
