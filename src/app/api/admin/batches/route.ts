@@ -169,7 +169,7 @@ async function withRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
   }
 }
 
-async function createBatch(
+export async function createBatch(
   ids: number[],
   profiles: Map<number, IssuanceAcademicProfile>,
   previewRevisions: Map<number, string>,

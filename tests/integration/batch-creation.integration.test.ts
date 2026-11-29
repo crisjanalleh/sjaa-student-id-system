@@ -1,0 +1,786 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { and, eq, isNull, inArray } from "drizzle-orm";
+import {
+  academicTerms,
+  adminUsers,
+  auditLogs,
+  idTemplateConfig,
+  printBatchItems,
+  printBatches,
+  studentApplications,
+  studentTermValidations,
+} from "@/db/schema";
+import { db, pool } from "@/db";
+import { createBatch } from "@/app/api/admin/batches/route";
+import { computePreviewRevision } from "@/lib/preview-revision";
+import { normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
+import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
+import type { CardValidationSnapshot } from "@/db/schema";
+
+/* ========================================================================
+   Safety guard: refuse to run unless TEST_DATABASE_URL targets a test DB.
+   ======================================================================== */
+
+const testUrl = process.env.TEST_DATABASE_URL;
+if (!testUrl) {
+  throw new Error(
+    "TEST_DATABASE_URL is required. Set it to a local MySQL test database (name must contain '_test' or 'test').",
+  );
+}
+const parsedUrl = new URL(testUrl);
+const dbName = parsedUrl.pathname.slice(1);
+if (!dbName.includes("_test") && !dbName.includes("test")) {
+  throw new Error(`Refusing to use non-test database: ${dbName}`);
+}
+if (parsedUrl.hostname !== "127.0.0.1" && parsedUrl.hostname !== "localhost") {
+  throw new Error(`Refusing to use non-localhost database host: ${parsedUrl.hostname}`);
+}
+
+// Override DATABASE_URL so @/db connects to the isolated test database.
+process.env.DATABASE_URL = testUrl;
+
+/* ========================================================================
+   Module-level test state (persists across tests in this file)
+   ======================================================================== */
+
+let adminId = 0;
+let templateVersion = 1;
+let app1Id = 0;
+let app2Id = 0;
+let app3Id = 0;
+let app4Id = 0;
+let app1Code = "";
+let app2Code = "";
+let app3Code = "";
+let app4Code = "";
+const revisions = new Map<number, string>();
+const profiles = new Map<number, IssuanceAcademicProfile>();
+
+function makeProfile(gradeLevel: string, trackStrand: string | null = null): IssuanceAcademicProfile {
+  return { gradeLevel, trackStrand };
+}
+
+async function countRows(table: any): Promise<number> {
+  const rows = await db.select().from(table);
+  return rows.length;
+}
+
+async function countAuditBatchCreated(): Promise<number> {
+  const rows = await db
+    .select()
+    .from(auditLogs)
+    .where(eq(auditLogs.action, "batch.created"));
+  return rows.length;
+}
+
+async function computeExpectedRevision(
+  applicationId: number,
+  profile: IssuanceAcademicProfile,
+): Promise<string> {
+  const [app] = await db
+    .select()
+    .from(studentApplications)
+    .where(eq(studentApplications.id, applicationId))
+    .limit(1);
+  if (!app) throw new Error(`Application ${applicationId} not found`);
+
+  const validations = await db
+    .select({
+      academicTermId: studentTermValidations.academicTermId,
+      schoolYear: academicTerms.schoolYear,
+      semester: academicTerms.semester,
+      status: studentTermValidations.status,
+      source: studentTermValidations.source,
+      physicalValidatedOn: studentTermValidations.physicalValidatedOn,
+      gradeLevelAtValidation: studentTermValidations.gradeLevelAtValidation,
+      trackStrandAtValidation: studentTermValidations.trackStrandAtValidation,
+    })
+    .from(studentTermValidations)
+    .innerJoin(academicTerms, eq(academicTerms.id, studentTermValidations.academicTermId))
+    .where(eq(studentTermValidations.studentApplicationId, applicationId));
+
+  const [templateRow] = await db.select().from(idTemplateConfig).limit(1);
+  const normalizedTemplate = normalizeTemplateSnapshot(templateSnapshot(templateRow!));
+
+  return computePreviewRevision({
+    applicationId: app.id,
+    applicationCode: app.applicationCode,
+    studentIdNumber: app.studentIdNumber,
+    firstName: app.firstName,
+    middleName: app.middleName,
+    lastName: app.lastName,
+    suffix: app.suffix,
+    emergencyContactName: app.emergencyContactName,
+    emergencyContactPhone: app.emergencyContactPhone,
+    address: app.address,
+    studentSignatureDataUrl: app.studentSignatureDataUrl,
+    photoStorageKey: app.photoStorageKey,
+    validations: validations.map((v) => ({
+      academicTermId: v.academicTermId,
+      schoolYear: v.schoolYear,
+      semester: v.semester,
+      status: v.status,
+      source: v.source,
+      physicalValidatedOn: v.physicalValidatedOn,
+      gradeLevelAtValidation: v.gradeLevelAtValidation,
+      trackStrandAtValidation: v.trackStrandAtValidation,
+    })),
+    template: { ...normalizedTemplate, version: templateRow!.version },
+    profile,
+  });
+}
+
+/* ========================================================================
+   Setup
+   ======================================================================== */
+
+test("setup: create isolated test fixtures", async () => {
+  try {
+    // Clean slate
+    await db.delete(printBatchItems);
+    await db.delete(printBatches);
+    await db.delete(auditLogs);
+    await db.delete(studentTermValidations);
+    await db.delete(studentApplications);
+    await db.delete(idTemplateConfig);
+    await db.delete(adminUsers);
+    await db.delete(academicTerms);
+
+    // Create admin user
+    const adminResult = await db
+      .insert(adminUsers)
+      .values({
+        username: "integration_admin",
+        fullName: "Integration Test Admin",
+        email: "integration_admin@test.example",
+        passwordHash: "scrypt$16384$8$1$" + Buffer.from("test").toString("base64"),
+        isActive: true,
+      })
+      .$returningId();
+    adminId = adminResult[0].id;
+
+    // Create ID template config (version 1)
+    const templateResult = await db
+      .insert(idTemplateConfig)
+      .values({
+        version: 1,
+        schoolYear: "2026-2027",
+        orientation: "portrait",
+        showTrackStrand: true,
+        showEmergencyContact: true,
+        signatoryName: "Test Principal",
+        signatoryTitle: "School Principal",
+        designSettings: {
+          signatorySignature: null,
+          signatoryScale: 1,
+          signatoryOffsetX: 0,
+          signatoryOffsetY: 0,
+          nameFontSize: 14,
+          detailFontScale: 1,
+          nameOffsetX: 0,
+          nameOffsetY: 0,
+          photoScale: 1,
+          photoOffsetX: 0,
+          photoOffsetY: 0,
+        },
+      })
+      .$returningId();
+    templateVersion = 1;
+
+    // Create academic terms
+    await db.insert(academicTerms).values([
+      { schoolYear: "2026-2027", semester: "first", status: "open", createdByAdminId: adminId },
+      { schoolYear: "2026-2027", semester: "second", status: "open", createdByAdminId: adminId },
+      { schoolYear: "2027-2028", semester: "first", status: "open", createdByAdminId: adminId },
+    ]);
+
+    // Create approved student applications
+    const apps = await db
+      .insert(studentApplications)
+      .values([
+        {
+          applicationCode: "SJAA-26-INT001",
+          studentIdNumber: "20260001",
+          firstName: "Alice",
+          middleName: "Marie",
+          lastName: "Tester",
+          suffix: null,
+          gradeLevel: "Grade 10",
+          trackStrand: null,
+          emergencyContactName: "Parent Alice",
+          emergencyContactPhone: "09170000001",
+          address: "123 Test St, Manila",
+          studentSignatureDataUrl: null,
+          photoStorageKey: "photos/int001.webp",
+          status: "approved",
+          approvedAt: new Date("2026-09-01T08:00:00.000Z"),
+        },
+        {
+          applicationCode: "SJAA-26-INT002",
+          studentIdNumber: "20260002",
+          firstName: "Bob",
+          middleName: null,
+          lastName: "Reviewer",
+          suffix: "Jr",
+          gradeLevel: "Grade 11",
+          trackStrand: "STEM",
+          emergencyContactName: "Parent Bob",
+          emergencyContactPhone: "09170000002",
+          address: "456 Test St, Cebu",
+          studentSignatureDataUrl: null,
+          photoStorageKey: "photos/int002.webp",
+          status: "approved",
+          approvedAt: new Date("2026-09-01T08:00:00.000Z"),
+        },
+        {
+          applicationCode: "SJAA-26-INT003",
+          studentIdNumber: "20260003",
+          firstName: "Carol",
+          middleName: "Lee",
+          lastName: "Pending",
+          suffix: null,
+          gradeLevel: "Grade 10",
+          trackStrand: null,
+          emergencyContactName: "Parent Carol",
+          emergencyContactPhone: "09170000003",
+          address: "789 Test St, Davao",
+          studentSignatureDataUrl: null,
+          photoStorageKey: null,
+          status: "pending",
+          approvedAt: null,
+        },
+        {
+          applicationCode: "SJAA-26-INT004",
+          studentIdNumber: "20260004",
+          firstName: "Dan",
+          middleName: null,
+          lastName: "Deleted",
+          suffix: null,
+          gradeLevel: "Grade 10",
+          trackStrand: null,
+          emergencyContactName: "Parent Dan",
+          emergencyContactPhone: "09170000004",
+          address: "101 Test St, Quezon City",
+          studentSignatureDataUrl: null,
+          photoStorageKey: null,
+          status: "approved",
+          approvedAt: new Date("2026-09-01T08:00:00.000Z"),
+          deletedAt: new Date("2026-10-01T08:00:00.000Z"),
+        },
+      ])
+      .$returningId();
+
+    [app1Id, app2Id, app3Id, app4Id] = apps.map((a) => a.id);
+
+    const appRows = await db
+      .select({ id: studentApplications.id, applicationCode: studentApplications.applicationCode })
+      .from(studentApplications)
+      .where(inArray(studentApplications.id, [app1Id, app2Id, app3Id, app4Id]));
+    const codeById = new Map(appRows.map((r) => [r.id, r.applicationCode]));
+    app1Code = codeById.get(app1Id)!;
+    app2Code = codeById.get(app2Id)!;
+    app3Code = codeById.get(app3Id)!;
+    app4Code = codeById.get(app4Id)!;
+
+    // Create validation records for app1 (Grade 10 JHS - 2 years of history)
+    await db.insert(studentTermValidations).values([
+      {
+        studentApplicationId: app1Id,
+        academicTermId: 1,
+        status: "validated",
+        gradeLevelAtValidation: "Grade 9",
+        trackStrandAtValidation: null,
+        validatedAt: new Date("2026-01-15T08:00:00.000Z"),
+        validatedByAdminId: adminId,
+        source: "digital",
+        physicalValidatedOn: null,
+      },
+      {
+        studentApplicationId: app1Id,
+        academicTermId: 2,
+        status: "validated",
+        gradeLevelAtValidation: "Grade 9",
+        trackStrandAtValidation: null,
+        validatedAt: new Date("2026-06-15T08:00:00.000Z"),
+        validatedByAdminId: adminId,
+        source: "digital",
+        physicalValidatedOn: null,
+      },
+    ]);
+
+    // Create validation records for app2 (Grade 11 SHS - 2 years of history)
+    await db.insert(studentTermValidations).values([
+      {
+        studentApplicationId: app2Id,
+        academicTermId: 1,
+        status: "validated",
+        gradeLevelAtValidation: "Grade 10",
+        trackStrandAtValidation: "STEM",
+        validatedAt: new Date("2026-01-15T08:00:00.000Z"),
+        validatedByAdminId: adminId,
+        source: "digital",
+        physicalValidatedOn: null,
+      },
+      {
+        studentApplicationId: app2Id,
+        academicTermId: 2,
+        status: "not_enrolled",
+        gradeLevelAtValidation: "Grade 10",
+        trackStrandAtValidation: "STEM",
+        validatedAt: null,
+        validatedByAdminId: null,
+        reason: "Not enrolled in second semester.",
+        source: "digital",
+        physicalValidatedOn: null,
+      },
+    ]);
+
+    // Compute expected revisions for the approved apps
+    revisions.set(app1Id, await computeExpectedRevision(app1Id, makeProfile("Grade 10", null)));
+    revisions.set(app2Id, await computeExpectedRevision(app2Id, makeProfile("Grade 11", "STEM")));
+
+    profiles.set(app1Id, makeProfile("Grade 10", null));
+    profiles.set(app2Id, makeProfile("Grade 11", "STEM"));
+  } catch (err) {
+    console.error("SETUP FAILED:", err instanceof Error ? err.message : err);
+    console.error("Stack:", err instanceof Error ? err.stack : "");
+    throw err;
+  }
+});
+
+/* ========================================================================
+   A. Missing preview revision
+   ======================================================================== */
+
+test("A: missing preview revision key -> 409 preview_stale, no batch, no items, no audit", async () => {
+  const beforeBatches = await countRows(printBatches);
+  const beforeItems = await countRows(printBatchItems);
+  const beforeAudit = await countAuditBatchCreated();
+
+  // createBatch receives a Map missing app2's revision; undefined !== expectedRevision => stale
+  const result = await createBatch(
+    [app1Id, app2Id],
+    profiles,
+    new Map([[app1Id, revisions.get(app1Id)!]]), // app2 revision missing
+    templateVersion,
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("error" in result, "Expected error result");
+  assert.equal(result.code, "preview_stale");
+  assert.ok(result.staleApplicationCodes && result.staleApplicationCodes.includes(app2Code));
+
+  const afterBatches = await countRows(printBatches);
+  const afterItems = await countRows(printBatchItems);
+  const afterAudit = await countAuditBatchCreated();
+
+  assert.equal(afterBatches, beforeBatches, "No batch row should be inserted");
+  assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
+  assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
+});
+
+test("A: empty revision string -> 409 preview_stale, no batch", async () => {
+  const beforeBatches = await countRows(printBatches);
+
+  const result = await createBatch(
+    [app1Id],
+    profiles,
+    new Map([[app1Id, ""]]),
+    templateVersion,
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("error" in result);
+  assert.equal(result.code, "preview_stale");
+
+  const afterBatches = await countRows(printBatches);
+  assert.equal(afterBatches, beforeBatches);
+});
+
+/* ========================================================================
+   B. Stale preview revision
+   ======================================================================== */
+
+test("B: stale validation status -> 409 preview_stale, no batch, no items, no audit", async () => {
+  const beforeBatches = await countRows(printBatches);
+  const beforeItems = await countRows(printBatchItems);
+  const beforeAudit = await countAuditBatchCreated();
+
+  // Change app1's validation status after preview revision was computed
+  await db
+    .update(studentTermValidations)
+    .set({ status: "revoked", validatedAt: null, validatedByAdminId: null, reason: "Revoked after preview." })
+    .where(
+      and(
+        eq(studentTermValidations.studentApplicationId, app1Id),
+        eq(studentTermValidations.academicTermId, 1),
+      ),
+    );
+
+  const result = await createBatch(
+    [app1Id, app2Id],
+    profiles,
+    revisions, // app1's revision is now stale
+    templateVersion,
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("error" in result, "Expected error result");
+  assert.equal(result.code, "preview_stale");
+  assert.ok(result.staleApplicationCodes && result.staleApplicationCodes.includes(app1Code));
+
+  const afterBatches = await countRows(printBatches);
+  const afterItems = await countRows(printBatchItems);
+  const afterAudit = await countAuditBatchCreated();
+
+  assert.equal(afterBatches, beforeBatches, "No batch row should be inserted");
+  assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
+  assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
+
+  // Revert the validation change so later tests are not affected
+  await db
+    .update(studentTermValidations)
+    .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
+    .where(
+      and(
+        eq(studentTermValidations.studentApplicationId, app1Id),
+        eq(studentTermValidations.academicTermId, 1),
+      ),
+    );
+});
+
+test("B: stale address change -> 409 preview_stale, no batch", async () => {
+  const beforeBatches = await countRows(printBatches);
+
+  // Change app1's address after preview revision was computed
+  await db
+    .update(studentApplications)
+    .set({ address: "999 Changed St, Manila" })
+    .where(eq(studentApplications.id, app1Id));
+
+  const result = await createBatch(
+    [app1Id],
+    profiles,
+    revisions,
+    templateVersion,
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("error" in result);
+  assert.equal(result.code, "preview_stale");
+  assert.ok(result.staleApplicationCodes && result.staleApplicationCodes.includes(app1Code));
+
+  const afterBatches = await countRows(printBatches);
+  assert.equal(afterBatches, beforeBatches);
+
+  // Revert
+  await db
+    .update(studentApplications)
+    .set({ address: "123 Test St, Manila" })
+    .where(eq(studentApplications.id, app1Id));
+});
+
+/* ========================================================================
+   C. Template version mismatch
+   ======================================================================== */
+
+test("C: template version mismatch -> 409 template_version_mismatch, no batch", async () => {
+  const beforeBatches = await countRows(printBatches);
+  const beforeItems = await countRows(printBatchItems);
+  const beforeAudit = await countAuditBatchCreated();
+
+  // Bump the template version after preview revisions were computed
+  await db.update(idTemplateConfig).set({ version: 2 });
+
+  const result = await createBatch(
+    [app1Id, app2Id],
+    profiles,
+    revisions,
+    1, // expected version is stale
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("error" in result, "Expected error result");
+  assert.equal(result.code, "template_version_mismatch");
+
+  const afterBatches = await countRows(printBatches);
+  const afterItems = await countRows(printBatchItems);
+  const afterAudit = await countAuditBatchCreated();
+
+  assert.equal(afterBatches, beforeBatches, "No batch row should be inserted");
+  assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
+  assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
+
+  // Restore template version
+  await db.update(idTemplateConfig).set({ version: 1 });
+});
+
+/* ========================================================================
+   D. Successful batch creation with current revisions
+   ======================================================================== */
+
+test("D: successful batch creation -> 201, batch row, 2 items, audit entry", async () => {
+  const beforeBatches = await countRows(printBatches);
+  const beforeItems = await countRows(printBatchItems);
+  const beforeAudit = await countAuditBatchCreated();
+
+  const result = await createBatch(
+    [app1Id, app2Id],
+    profiles,
+    revisions,
+    templateVersion,
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("batchId" in result, "Expected success result");
+  const batchId = result.batchId!;
+
+  // Verify batch row
+  const batches = await db.select().from(printBatches).where(eq(printBatches.id, batchId));
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].cardCount, 2);
+  assert.equal(batches[0].templateVersion, templateVersion);
+  assert.equal(batches[0].createdByAdminId, adminId);
+  assert.equal(batches[0].printedAt, null);
+
+  // Verify batch items
+  const items = await db
+    .select()
+    .from(printBatchItems)
+    .where(eq(printBatchItems.batchId, batchId));
+  assert.equal(items.length, 2);
+
+  const app1Item = items.find((i) => i.applicationId === app1Id);
+  const app2Item = items.find((i) => i.applicationId === app2Id);
+  assert.ok(app1Item, "App1 batch item should exist");
+  assert.ok(app2Item, "App2 batch item should exist");
+
+  // Verify card snapshots
+  const app1Raw = app1Item!.cardSnapshot as any;
+  const app2Raw = app2Item!.cardSnapshot as any;
+  const app1Snapshot = typeof app1Raw === "string" ? JSON.parse(app1Raw) : app1Raw;
+  const app2Snapshot = typeof app2Raw === "string" ? JSON.parse(app2Raw) : app2Raw;
+  assert.equal(app1Snapshot.version, 1);
+  assert.equal(app1Snapshot.cardData.controlNo, "SJAA-26-INT001");
+  assert.equal(app1Snapshot.cardData.studentIdNumber, "20260001");
+  assert.equal(app2Snapshot.cardData.controlNo, "SJAA-26-INT002");
+  assert.equal(app2Snapshot.cardData.studentIdNumber, "20260002");
+  assert.equal(app2Snapshot.cardData.gradeLevel, "Grade 11");
+  assert.equal(app2Snapshot.cardData.trackStrand, "STEM");
+  assert.equal(app1Snapshot.academicProfileConfirmation.gradeLevel, "Grade 10");
+  assert.equal(app1Snapshot.academicProfileConfirmation.trackStrand, null);
+  assert.equal(app2Snapshot.academicProfileConfirmation.gradeLevel, "Grade 11");
+  assert.equal(app2Snapshot.academicProfileConfirmation.trackStrand, "STEM");
+
+  // Verify validations in snapshot
+  assert.equal(app1Snapshot.validations.length, 2); // JHS: 2 validated semesters
+  assert.equal(app2Snapshot.validations.length, 2); // SHS: first validated, second not_enrolled
+
+  // Verify audit entry
+  const auditEntries = await db
+    .select()
+    .from(auditLogs)
+    .where(eq(auditLogs.action, "batch.created"));
+  assert.equal(auditEntries.length, beforeAudit + 1);
+  assert.equal(auditEntries[auditEntries.length - 1].entityType, "print_batch");
+  assert.equal(auditEntries[auditEntries.length - 1].entityId, String(batchId));
+
+  const afterBatches = await countRows(printBatches);
+  const afterItems = await countRows(printBatchItems);
+  assert.equal(afterBatches, beforeBatches + 1);
+  assert.equal(afterItems, beforeItems + 2);
+
+  // Verify applications were not modified
+  const app1After = await db
+    .select()
+    .from(studentApplications)
+    .where(eq(studentApplications.id, app1Id));
+  assert.equal(app1After[0].status, "approved");
+  assert.equal(app1After[0].printedAt, null);
+});
+
+/* ========================================================================
+   E. Missing semester validations
+   ======================================================================== */
+
+test("E: application with no validations -> batch creation succeeds, empty validations array", async () => {
+  // Create an approved application with zero validation records
+  const [noValApp] = await db
+    .insert(studentApplications)
+    .values({
+      applicationCode: "SJAA-26-NOVAL01",
+      studentIdNumber: "20260005",
+      firstName: "Eve",
+      middleName: null,
+      lastName: "NoValidations",
+      suffix: null,
+      gradeLevel: "Grade 10",
+      trackStrand: null,
+      emergencyContactName: "Parent Eve",
+      emergencyContactPhone: "09170000005",
+      address: "555 NoVal St, Manila",
+      studentSignatureDataUrl: null,
+      photoStorageKey: null,
+      status: "approved",
+      approvedAt: new Date("2026-09-01T08:00:00.000Z"),
+    })
+    .$returningId();
+
+  const profile = makeProfile("Grade 10", null);
+  const revision = await computeExpectedRevision(noValApp.id, profile);
+
+  const beforeBatches = await countRows(printBatches);
+  const beforeAudit = await countAuditBatchCreated();
+
+  const result = await createBatch(
+    [noValApp.id],
+    new Map([[noValApp.id, profile]]),
+    new Map([[noValApp.id, revision]]),
+    templateVersion,
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("batchId" in result, "Expected success result");
+
+  const item = await db
+    .select()
+    .from(printBatchItems)
+    .where(eq(printBatchItems.applicationId, noValApp.id));
+  assert.equal(item.length, 1);
+
+  const rawSnapshot = item[0].cardSnapshot as any;
+  const snapshot = typeof rawSnapshot === "string" ? JSON.parse(rawSnapshot) : rawSnapshot;
+  assert.equal(snapshot.validations.length, 0, "Validations array should be empty");
+  assert.equal(snapshot.cardData.controlNo, "SJAA-26-NOVAL01");
+
+  const afterBatches = await countRows(printBatches);
+  const afterAudit = await countAuditBatchCreated();
+  assert.equal(afterBatches, beforeBatches + 1);
+  assert.equal(afterAudit, beforeAudit + 1);
+
+  // Cleanup
+  await db.delete(printBatchItems).where(eq(printBatchItems.applicationId, noValApp.id));
+  await db.delete(printBatches).where(eq(printBatches.createdByAdminId, adminId));
+  await db.delete(studentApplications).where(eq(studentApplications.id, noValApp.id));
+});
+
+/* ========================================================================
+   F. Non-approved and already-batched applications
+   ======================================================================== */
+
+test("F: pending application -> 409 not_approved, no batch", async () => {
+  const beforeBatches = await countRows(printBatches);
+
+  const result = await createBatch(
+    [app3Id], // pending application
+    new Map([[app3Id, makeProfile("Grade 10", null)]]),
+    new Map([[app3Id, "fake-revision"]]),
+    templateVersion,
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("error" in result);
+  assert.equal(result.code, "not_approved");
+
+  const afterBatches = await countRows(printBatches);
+  assert.equal(afterBatches, beforeBatches);
+});
+
+test("F: deleted/missing application -> 409 records_missing, no batch", async () => {
+  const beforeBatches = await countRows(printBatches);
+
+  const result = await createBatch(
+    [app4Id, 999999], // deleted application + nonexistent ID
+    new Map([
+      [app4Id, makeProfile("Grade 10", null)],
+      [999999, makeProfile("Grade 10", null)],
+    ]),
+    new Map([
+      [app4Id, "fake-revision"],
+      [999999, "fake-revision"],
+    ]),
+    templateVersion,
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("error" in result);
+  assert.equal(result.code, "records_missing");
+
+  const afterBatches = await countRows(printBatches);
+  assert.equal(afterBatches, beforeBatches);
+});
+
+/* ========================================================================
+   G. Transaction atomicity: rejected requests leave DB unchanged
+   ======================================================================== */
+
+test("G: stale revision leaves no partial batch or audit", async () => {
+  try {
+    // Clean up any batch items from prior tests for these apps
+    await db.delete(printBatchItems).where(inArray(printBatchItems.applicationId, [app1Id, app2Id]));
+    await db.delete(printBatches).where(eq(printBatches.createdByAdminId, adminId));
+
+    // Make app2's revision stale by changing a validation
+    await db
+      .update(studentTermValidations)
+      .set({ status: "revoked", validatedAt: null, validatedByAdminId: null, reason: "Stale test." })
+    .where(
+      and(
+        eq(studentTermValidations.studentApplicationId, app2Id),
+        eq(studentTermValidations.academicTermId, 1),
+      ),
+    );
+
+    const beforeCounts = {
+      batches: await countRows(printBatches),
+      items: await countRows(printBatchItems),
+      audit: await countAuditBatchCreated(),
+    };
+
+    const result = await createBatch(
+      [app1Id, app2Id],
+      profiles,
+      revisions, // app2's revision is now stale
+      templateVersion,
+      adminId,
+      "127.0.0.1",
+    );
+
+    assert.ok("error" in result);
+    assert.equal(result.code, "preview_stale");
+
+    const afterCounts = {
+      batches: await countRows(printBatches),
+      items: await countRows(printBatchItems),
+      audit: await countAuditBatchCreated(),
+    };
+
+    assert.equal(afterCounts.batches, beforeCounts.batches);
+    assert.equal(afterCounts.items, beforeCounts.items);
+    assert.equal(afterCounts.audit, beforeCounts.audit);
+
+    // Revert
+    await db
+      .update(studentTermValidations)
+      .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
+    .where(
+      and(
+        eq(studentTermValidations.studentApplicationId, app2Id),
+        eq(studentTermValidations.academicTermId, 1),
+      ),
+    );
+  } finally {
+    // Close pool so the test process can exit regardless of pass/fail
+    await pool.end();
+  }
+});
