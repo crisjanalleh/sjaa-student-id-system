@@ -10,6 +10,7 @@ import { idCardDataFromApplication } from "@/lib/id-card-data";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 import { validationGridFor, type ValidationGridRow } from "@/lib/id-validation-grid";
 import { isValidIssuanceAcademicProfile, type IssuanceAcademicProfile } from "@/lib/issuance-profile";
+import { classifyBatchConflict } from "@/lib/preview-revision";
 
 const MAX_BATCH_SIZE = 100;
 
@@ -59,26 +60,31 @@ function defaultProfile(application: Row): IssuanceAcademicProfile {
 async function fetchStudentPreview(
   applicationId: number,
   profile: IssuanceAcademicProfile,
+  templateVersion: number,
 ): Promise<PreviewData> {
   const params = new URLSearchParams();
   params.set("gradeLevel", profile.gradeLevel);
   if (profile.trackStrand) params.set("trackStrand", profile.trackStrand);
+  params.set("templateVersion", String(templateVersion));
 
   const response = await fetch(`/api/admin/applications/${applicationId}?${params}`, {
     cache: "no-store",
   });
-  if (!response.ok) {
-    throw new Error(`Could not load the student preview (HTTP ${response.status}).`);
-  }
-  const data = (await response.json()) as
+  const data = (await response.json().catch(() => null)) as
     | {
         ok?: boolean;
+        code?: string;
         error?: string;
         application?: PreviewApplication;
         validations?: CardValidationSnapshot[];
         revision?: string;
       }
     | null;
+  if (!response.ok) {
+    const err = new Error(data?.error || `Could not load the student preview (HTTP ${response.status}).`);
+    (err as { code?: string }).code = data?.code;
+    throw err;
+  }
   if (!data?.ok || !data.application || !data.revision) {
     throw new Error(data?.error || "The server returned an invalid preview response.");
   }
@@ -162,14 +168,18 @@ function StudentPreviewCard({
   applicationId,
   profile,
   template,
+  templateVersion,
   previewGeneration,
   onRevisionChange,
+  onTemplateMismatch,
 }: {
   applicationId: number | null;
   profile: IssuanceAcademicProfile | null;
   template: AdminTemplateConfig;
+  templateVersion: number;
   previewGeneration: number;
   onRevisionChange: (applicationId: number, revision: string | null) => void;
+  onTemplateMismatch: () => void;
 }) {
   const [data, setData] = useState<PreviewApplication | null>(null);
   const [validations, setValidations] = useState<CardValidationSnapshot[]>([]);
@@ -186,7 +196,7 @@ function StudentPreviewCard({
     Promise.resolve().then(() => {
       setLoading(true);
       setError("");
-      return fetchStudentPreview(applicationId, profile);
+      return fetchStudentPreview(applicationId, profile, templateVersion);
     }).then(({ application, validations: fetchedValidations, revision }) => {
       if (id !== requestId.current) return;
       setData(application);
@@ -195,11 +205,18 @@ function StudentPreviewCard({
       onRevisionChange(applicationId, revision);
     }).catch((err) => {
       if (id !== requestId.current) return;
+      const code = (err as { code?: string }).code;
+      if (code === "template_version_mismatch") {
+        setError(err instanceof Error ? err.message : "Template version mismatch.");
+        setLoading(false);
+        onTemplateMismatch();
+        return;
+      }
       setError(err instanceof Error ? err.message : "Could not load the student preview.");
       setLoading(false);
       onRevisionChange(applicationId, null);
     });
-  }, [applicationId, profile, previewGeneration, onRevisionChange]);
+  }, [applicationId, profile, templateVersion, previewGeneration, onRevisionChange, onTemplateMismatch]);
 
   if (applicationId === null || !profile) return null;
   if (error) {
@@ -278,6 +295,35 @@ export default function PrintSelect({
   const [previewRevisions, setPreviewRevisions] = useState<Map<number, string>>(new Map());
   const [reviewedStudentIds, setReviewedStudentIds] = useState<Set<number>>(new Set());
   const requestInFlight = useRef(false);
+  const previousRevisionsRef = useRef<Map<number, string>>(new Map());
+
+  // When a student's preview revision changes (new value or removed), invalidate
+  // their review state so a stale review cannot be counted against the new revision.
+  useEffect(() => {
+    const oldMap = previousRevisionsRef.current;
+    const newMap = previewRevisions;
+    const idsToClear: number[] = [];
+    for (const [id, rev] of newMap) {
+      if (oldMap.get(id) !== rev) {
+        idsToClear.push(id);
+      }
+    }
+    for (const id of oldMap.keys()) {
+      if (!newMap.has(id)) {
+        idsToClear.push(id);
+      }
+    }
+    if (idsToClear.length > 0) {
+      Promise.resolve().then(() => {
+        setReviewedStudentIds((current) => {
+          const next = new Set(current);
+          for (const id of idsToClear) next.delete(id);
+          return next;
+        });
+      });
+    }
+    previousRevisionsRef.current = new Map(newMap);
+  }, [previewRevisions]);
 
   const selectableApplications = applications.slice(0, MAX_BATCH_SIZE);
   const allSelected =
@@ -297,20 +343,6 @@ export default function PrintSelect({
       },
     ),
   );
-
-  const outOfRangeRecords = selectedRows.flatMap((application) => {
-    const profile = profiles[application.id] ?? {
-      gradeLevel: application.gradeLevel,
-      trackStrand: application.trackStrand,
-    };
-    return validationGridFor(issueSchoolYear, profile.gradeLevel, application.validations)
-      .outOfRange.map((validation) => ({
-        code: application.code,
-        schoolYear: validation.schoolYear,
-        semester: validation.semester,
-        status: validation.status,
-      }));
-  });
 
   const selectedIds = selectedRows.map((r) => r.id);
 
@@ -412,6 +444,10 @@ export default function PrintSelect({
     [],
   );
 
+  const handleTemplateMismatch = useCallback(() => {
+    setError("The ID template changed after Batch Printing was opened. Refresh the Batch Printing page and reopen the confirmation dialog before continuing.");
+  }, []);
+
   const handleReviewToggle = (applicationId: number) => {
     const hasRevision = previewRevisions.has(applicationId);
     if (!hasRevision) return;
@@ -425,6 +461,11 @@ export default function PrintSelect({
 
   const refreshPreview = (applicationId: number) => {
     setPreviewGeneration((g) => g + 1);
+    setPreviewRevisions((prev) => {
+      const next = new Map(prev);
+      next.delete(applicationId);
+      return next;
+    });
     setReviewedStudentIds((prev) => {
       const next = new Set(prev);
       next.delete(applicationId);
@@ -434,6 +475,7 @@ export default function PrintSelect({
 
   const refreshAllPreviews = () => {
     setPreviewGeneration((g) => g + 1);
+    setPreviewRevisions(new Map());
     setReviewedStudentIds(new Set());
   };
 
@@ -475,12 +517,18 @@ export default function PrintSelect({
             ...profiles[application.id],
           })),
           previewRevisions: Object.fromEntries(
-            selectedRows.map((application) => [application.id, previewRevisions.get(application.id)]),
+            selectedRows.map((application) => [application.id, previewRevisions.get(application.id)!]),
           ),
         }),
       });
       const data = (await res.json().catch(() => null)) as
-        | { ok?: boolean; batchId?: number; error?: string; staleApplicationCodes?: string[] }
+        | {
+            ok?: boolean;
+            batchId?: number;
+            error?: string;
+            staleApplicationCodes?: string[];
+            code?: string;
+          }
         | null;
       if ((res.status === 201 || res.ok) && data?.ok && data.batchId) {
         router.push(`/admin/print/${data.batchId}`);
@@ -488,13 +536,42 @@ export default function PrintSelect({
         return;
       }
       if (res.status === 409) {
-        const codes = data?.staleApplicationCodes ?? [];
-        setError(
-          `One or more records changed after preview. Please refresh and re-review: ${codes
-            .slice(0, 5)
-            .join(", ")}${codes.length > 5 ? "…" : ""}`,
-        );
+        const classification = classifyBatchConflict(data ?? {});
+        if (classification.kind === "stale_preview") {
+          // Genuine stale-preview conflict — keep dialog open, invalidate affected students only
+          setError(
+            `One or more records changed after preview. Please refresh and re-review: ${classification.staleCodes
+              .slice(0, 5)
+              .join(", ")}${classification.staleCodes.length > 5 ? "…" : ""}`,
+          );
+          setPreviewRevisions((prev) => {
+            const next = new Map(prev);
+            for (const code of classification.staleCodes) {
+              const app = selectedRows.find((r) => r.code === code);
+              if (app) next.delete(app.id);
+            }
+            return next;
+          });
+          setReviewedStudentIds((current) => {
+            const next = new Set(current);
+            for (const code of classification.staleCodes) {
+              const app = selectedRows.find((r) => r.code === code);
+              if (app) next.delete(app.id);
+            }
+            return next;
+          });
+          // Dialog stays open — affected students can be previewed again
+          return;
+        }
+        if (classification.kind === "template_mismatch") {
+          setError(data?.error || "The ID template changed after Batch Printing was opened. Refresh the Batch Printing page and reopen the confirmation dialog before continuing.");
+          setConfirmOpen(false);
+          return;
+        }
+        // Other 409 conflicts — show actual server error, close dialog
+        setError(data?.error || "Batch creation was rejected. Refresh and try again.");
         setConfirmOpen(false);
+        router.refresh();
         return;
       }
       setError(data?.error || "Batch creation failed. Refresh and try again.");
@@ -706,8 +783,10 @@ export default function PrintSelect({
                   applicationId={currentStudent?.id ?? null}
                   profile={currentProfile}
                   template={template}
+                  templateVersion={templateVersion}
                   previewGeneration={previewGeneration}
                   onRevisionChange={handleRevisionChange}
+                  onTemplateMismatch={handleTemplateMismatch}
                 />
 
                 {currentStudent && currentRevision && currentIsReviewed && (
@@ -734,12 +813,6 @@ export default function PrintSelect({
                   </p>
                 )}
               </>
-            )}
-
-            {outOfRangeRecords.length > 0 && (
-              <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800" role="status">
-                Warning: {outOfRangeRecords.length} validation record{outOfRangeRecords.length === 1 ? "" : "s"} fall outside the card rows and will not appear: {outOfRangeRecords.map((record) => `${record.code} ${record.schoolYear} ${record.semester} (${record.status})`).join("; ")}.
-              </p>
             )}
             <div className="max-h-64 space-y-2.5 overflow-y-auto rounded-lg border p-3" style={{ borderColor: "var(--line)" }}>
               {selectedRows.map((r) => {
@@ -798,6 +871,17 @@ export default function PrintSelect({
                         <span className="text-xs text-muted" title="Preview the card first before reviewing.">
                           preview needed
                         </span>
+                      )}
+                      {hasRevision && (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => refreshPreview(r.id)}
+                          disabled={busy}
+                          title="Refresh this student's preview"
+                        >
+                          Refresh
+                        </button>
                       )}
                     </div>
                   </div>

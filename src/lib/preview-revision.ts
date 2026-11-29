@@ -1,5 +1,6 @@
 import { sha256Hex } from "@/lib/crypto";
 import type { AdminTemplateConfig, CardValidationSnapshot } from "@/db/schema";
+import { isValidIssuanceAcademicProfile } from "@/lib/issuance-profile";
 import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
 
 export type PreviewRevisionInput = {
@@ -19,6 +20,56 @@ export type PreviewRevisionInput = {
   template: AdminTemplateConfig & { version: number };
   profile: IssuanceAcademicProfile;
 };
+
+export type ProfileDerivationInput = {
+  requestedGradeLevel: string | undefined;
+  requestedTrackStrand: string | undefined;
+  applicationGradeLevel: string;
+  applicationTrackStrand: string | null;
+};
+
+/**
+ * Derive the effective issuance profile from the administrator's requested
+ * grade/strand and the application's original intake data.
+ *
+ * Rules:
+ * - Effective grade = requested grade ?? application grade.
+ * - If effective grade is SHS (11/12), use the requested strand.
+ *   - If no requested strand and effective grade matches the original SHS grade,
+ *     fall back to the application's stored strand.
+ *   - Otherwise null.
+ * - If effective grade is JHS, strand must be null.
+ */
+export function deriveEffectiveProfile(input: ProfileDerivationInput): IssuanceAcademicProfile {
+  const effectiveGradeLevel = input.requestedGradeLevel ?? input.applicationGradeLevel;
+  const effectiveTrackStrand =
+    effectiveGradeLevel === "Grade 11" || effectiveGradeLevel === "Grade 12"
+      ? input.requestedTrackStrand ??
+        (input.applicationGradeLevel === effectiveGradeLevel
+          ? input.applicationTrackStrand ?? null
+          : null)
+      : null;
+
+  return {
+    gradeLevel: effectiveGradeLevel,
+    trackStrand: effectiveTrackStrand,
+  };
+}
+
+export function validateEffectiveProfile(
+  input: ProfileDerivationInput,
+): { profile: IssuanceAcademicProfile; valid: boolean; error?: string } {
+  const profile = deriveEffectiveProfile(input);
+  if (!isValidIssuanceAcademicProfile(profile)) {
+    return {
+      profile,
+      valid: false,
+      error:
+        "Please select a valid grade and strand for this student before previewing. SHS (Grade 11/12) requires a strand; JHS must have no strand.",
+    };
+  }
+  return { profile, valid: true };
+}
 
 function deterministicValidations(validations: readonly CardValidationSnapshot[]) {
   return [...validations]
@@ -68,4 +119,34 @@ export function computePreviewRevision(input: PreviewRevisionInput): string {
     },
   };
   return sha256Hex(JSON.stringify(payload));
+}
+
+export type BatchConflictClassification =
+  | { kind: "stale_preview"; staleCodes: string[] }
+  | { kind: "template_mismatch" }
+  | { kind: "other"; error: string };
+
+export type BatchConflictResponse = {
+  code?: string;
+  error?: string;
+  staleApplicationCodes?: string[];
+};
+
+/**
+ * Classify an HTTP 409 batch-creation response so the client can distinguish
+ * a genuine stale-preview conflict from other business conflicts (not approved,
+ * already printed, records missing, etc.) and from template-version mismatches.
+ */
+export function classifyBatchConflict(response: BatchConflictResponse): BatchConflictClassification {
+  if (
+    response.code === "preview_stale" &&
+    response.staleApplicationCodes &&
+    response.staleApplicationCodes.length > 0
+  ) {
+    return { kind: "stale_preview", staleCodes: response.staleApplicationCodes };
+  }
+  if (response.code === "template_version_mismatch") {
+    return { kind: "template_mismatch" };
+  }
+  return { kind: "other", error: response.error ?? "Unknown conflict" };
 }

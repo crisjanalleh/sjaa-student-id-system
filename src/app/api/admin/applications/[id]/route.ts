@@ -18,9 +18,8 @@ import {
 } from "@/lib/request";
 import { cleanText, hasErrors, validateApplicationFields } from "@/lib/validate";
 import { isDuplicateEntry } from "@/lib/db-errors";
-import { computePreviewRevision } from "@/lib/preview-revision";
+import { computePreviewRevision, deriveEffectiveProfile, validateEffectiveProfile } from "@/lib/preview-revision";
 import { getTemplateConfig, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
-import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,6 +46,9 @@ export async function GET(
   const url = new URL(req.url);
   const requestedGradeLevel = url.searchParams.get("gradeLevel") || undefined;
   const requestedTrackStrand = url.searchParams.get("trackStrand") || undefined;
+  const expectedTemplateVersion = url.searchParams.get("templateVersion");
+  const expectedTemplateVersionNum =
+    expectedTemplateVersion !== null ? Number.parseInt(expectedTemplateVersion, 10) : undefined;
 
   const [app] = await db
     .select({
@@ -88,15 +90,31 @@ export async function GET(
     .innerJoin(academicTerms, eq(academicTerms.id, studentTermValidations.academicTermId))
     .where(eq(studentTermValidations.studentApplicationId, id));
 
-  const profile: IssuanceAcademicProfile = {
-    gradeLevel: requestedGradeLevel ?? app.gradeLevel,
-    trackStrand:
-      app.gradeLevel === "Grade 11" || app.gradeLevel === "Grade 12"
-        ? (requestedTrackStrand ?? app.trackStrand ?? null)
-        : null,
-  };
+  const { profile, valid, error: profileError } = validateEffectiveProfile({
+    requestedGradeLevel,
+    requestedTrackStrand,
+    applicationGradeLevel: app.gradeLevel,
+    applicationTrackStrand: app.trackStrand,
+  });
+
+  if (!valid) {
+    return json(422, { ok: false, error: profileError });
+  }
 
   const templateRow = await getTemplateConfig();
+  if (
+    expectedTemplateVersionNum !== undefined &&
+    Number.isSafeInteger(expectedTemplateVersionNum) &&
+    templateRow.version !== expectedTemplateVersionNum
+  ) {
+    return json(409, {
+      ok: false,
+      code: "template_version_mismatch",
+      error:
+        "The ID template changed after Batch Printing was opened. Refresh the Batch Printing page and reopen the confirmation dialog before continuing.",
+    });
+  }
+
   const template = normalizeTemplateSnapshot(templateSnapshot(templateRow));
 
   const revision = computePreviewRevision({

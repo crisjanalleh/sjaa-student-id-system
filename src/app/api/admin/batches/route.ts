@@ -130,6 +130,7 @@ export async function POST(req: Request) {
       ok: false,
       error: txResult.error,
       staleApplicationCodes: txResult.staleApplicationCodes,
+      code: txResult.code,
     });
   }
 
@@ -168,7 +169,7 @@ async function createBatch(
       .for("update");
 
     if (rows.length !== ids.length) {
-      return { error: "Some selected applications no longer exist. Refresh the list and try again." };
+      return { error: "Some selected applications no longer exist. Refresh the list and try again.", code: "records_missing" };
     }
     const notApproved = rows.filter((r) => r.status !== "approved");
     if (notApproved.length > 0) {
@@ -177,6 +178,7 @@ async function createBatch(
           .map((r) => r.applicationCode)
           .slice(0, 5)
           .join(", ")}${notApproved.length > 5 ? "…" : ""}.`,
+        code: "not_approved",
       };
     }
 
@@ -185,7 +187,7 @@ async function createBatch(
       .from(printBatchItems)
       .where(inArray(printBatchItems.applicationId, ids));
     if (alreadyPrinted.length > 0) {
-      return { error: "One or more records were already printed in a previous batch." };
+      return { error: "One or more records were already printed in a previous batch.", code: "already_printed" };
     }
 
     const template = await getTemplateConfig(tx);
@@ -250,6 +252,7 @@ async function createBatch(
       return {
         error: `One or more records changed after preview. Please refresh and re-review: ${staleCodes.slice(0, 5).join(", ")}${staleCodes.length > 5 ? "…" : ""}`,
         staleApplicationCodes: staleCodes,
+        code: "preview_stale",
       };
     }
 

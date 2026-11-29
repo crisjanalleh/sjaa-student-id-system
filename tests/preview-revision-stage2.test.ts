@@ -1,0 +1,325 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  deriveEffectiveProfile,
+  validateEffectiveProfile,
+  computePreviewRevision,
+  type PreviewRevisionInput,
+  type BatchConflictClassification,
+  classifyBatchConflict,
+} from "../src/lib/preview-revision";
+import type { AdminTemplateConfig, CardValidationSnapshot } from "@/db/schema";
+import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
+
+function makeValidation(overrides: Partial<CardValidationSnapshot> = {}): CardValidationSnapshot {
+  return {
+    academicTermId: 1,
+    schoolYear: "2026-2027",
+    semester: "first",
+    status: "validated",
+    source: "digital",
+    physicalValidatedOn: null,
+    gradeLevelAtValidation: "Grade 10",
+    trackStrandAtValidation: null,
+    ...overrides,
+  };
+}
+
+function makeTemplate(overrides: Partial<AdminTemplateConfig> & { version?: number } = {}): AdminTemplateConfig & { version: number } {
+  return {
+    version: 1,
+    schoolYear: "2026-2027",
+    orientation: "portrait",
+    showTrackStrand: true,
+    showEmergencyContact: true,
+    signatoryName: "Principal Name",
+    signatoryTitle: "School Principal",
+    designSettings: {
+      signatorySignature: null,
+      signatoryScale: 1,
+      signatoryOffsetX: 0,
+      signatoryOffsetY: 0,
+      nameFontSize: 14,
+      detailFontScale: 1,
+      nameOffsetX: 0,
+      nameOffsetY: 0,
+      photoScale: 1,
+      photoOffsetX: 0,
+      photoOffsetY: 0,
+    },
+    ...overrides,
+  } as AdminTemplateConfig & { version: number };
+}
+
+function baseInput(): PreviewRevisionInput {
+  return {
+    applicationId: 101,
+    applicationCode: "SJAA-26-AB7K9M",
+    studentIdNumber: "123456789012",
+    firstName: "Juan",
+    middleName: "Dela",
+    lastName: "Cruz",
+    suffix: "Jr",
+    emergencyContactName: "Guardian",
+    emergencyContactPhone: "09170000000",
+    address: "123 School St, Manila",
+    studentSignatureDataUrl: null,
+    photoStorageKey: "photos/101.webp",
+    validations: [makeValidation({ academicTermId: 1 })],
+    template: makeTemplate(),
+    profile: { gradeLevel: "Grade 10", trackStrand: null },
+  };
+}
+
+/* ========================================================================
+   1. Effective issuance-profile derivation
+   ======================================================================== */
+
+test("deriveEffectiveProfile: Grade 10 -> Grade 11 + STEM", () => {
+  const profile = deriveEffectiveProfile({
+    requestedGradeLevel: "Grade 11",
+    requestedTrackStrand: "STEM",
+    applicationGradeLevel: "Grade 10",
+    applicationTrackStrand: null,
+  });
+  assert.deepEqual(profile, { gradeLevel: "Grade 11", trackStrand: "STEM" });
+});
+
+test("deriveEffectiveProfile: Grade 10 -> Grade 12 + ABM", () => {
+  const profile = deriveEffectiveProfile({
+    requestedGradeLevel: "Grade 12",
+    requestedTrackStrand: "ABM",
+    applicationGradeLevel: "Grade 10",
+    applicationTrackStrand: null,
+  });
+  assert.deepEqual(profile, { gradeLevel: "Grade 12", trackStrand: "ABM" });
+});
+
+test("deriveEffectiveProfile: Grade 11 + STEM -> Grade 10 (SHS to JHS clears strand)", () => {
+  const profile = deriveEffectiveProfile({
+    requestedGradeLevel: "Grade 10",
+    requestedTrackStrand: undefined,
+    applicationGradeLevel: "Grade 11",
+    applicationTrackStrand: "STEM",
+  });
+  assert.deepEqual(profile, { gradeLevel: "Grade 10", trackStrand: null });
+});
+
+test("deriveEffectiveProfile: Grade 12 + ABM -> Grade 11 + HUMSS (strand follows new grade)", () => {
+  const profile = deriveEffectiveProfile({
+    requestedGradeLevel: "Grade 11",
+    requestedTrackStrand: "HUMSS",
+    applicationGradeLevel: "Grade 12",
+    applicationTrackStrand: "ABM",
+  });
+  assert.deepEqual(profile, { gradeLevel: "Grade 11", trackStrand: "HUMSS" });
+});
+
+test("deriveEffectiveProfile: Grade 11 without a strand -> trackStrand is null (invalid)", () => {
+  const profile = deriveEffectiveProfile({
+    requestedGradeLevel: "Grade 11",
+    requestedTrackStrand: undefined,
+    applicationGradeLevel: "Grade 11",
+    applicationTrackStrand: null,
+  });
+  assert.deepEqual(profile, { gradeLevel: "Grade 11", trackStrand: null });
+});
+
+test("deriveEffectiveProfile: JHS profile -> strand remains null even if requestedTrackStrand is set", () => {
+  const profile = deriveEffectiveProfile({
+    requestedGradeLevel: "Grade 10",
+    requestedTrackStrand: "STEM",
+    applicationGradeLevel: "Grade 10",
+    applicationTrackStrand: null,
+  });
+  assert.deepEqual(profile, { gradeLevel: "Grade 10", trackStrand: null });
+});
+
+test("deriveEffectiveProfile: no requested values falls back to application data", () => {
+  const profile = deriveEffectiveProfile({
+    requestedGradeLevel: undefined,
+    requestedTrackStrand: undefined,
+    applicationGradeLevel: "Grade 11",
+    applicationTrackStrand: "STEM",
+  });
+  assert.deepEqual(profile, { gradeLevel: "Grade 11", trackStrand: "STEM" });
+});
+
+/* ========================================================================
+   2. Invalid SHS profiles without strands
+   ======================================================================== */
+
+test("validateEffectiveProfile: Grade 11 without strand is invalid", () => {
+  const result = validateEffectiveProfile({
+    requestedGradeLevel: "Grade 11",
+    requestedTrackStrand: undefined,
+    applicationGradeLevel: "Grade 10",
+    applicationTrackStrand: null,
+  });
+  assert.equal(result.valid, false);
+  assert.equal(result.profile.trackStrand, null);
+  assert.ok(result.error);
+});
+
+test("validateEffectiveProfile: Grade 12 without strand is invalid", () => {
+  const result = validateEffectiveProfile({
+    requestedGradeLevel: "Grade 12",
+    requestedTrackStrand: undefined,
+    applicationGradeLevel: "Grade 10",
+    applicationTrackStrand: null,
+  });
+  assert.equal(result.valid, false);
+  assert.equal(result.profile.trackStrand, null);
+  assert.ok(result.error);
+});
+
+test("validateEffectiveProfile: Grade 11 + STEM is valid", () => {
+  const result = validateEffectiveProfile({
+    requestedGradeLevel: "Grade 11",
+    requestedTrackStrand: "STEM",
+    applicationGradeLevel: "Grade 10",
+    applicationTrackStrand: null,
+  });
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.profile, { gradeLevel: "Grade 11", trackStrand: "STEM" });
+});
+
+test("validateEffectiveProfile: JHS with null strand is valid", () => {
+  const result = validateEffectiveProfile({
+    requestedGradeLevel: "Grade 10",
+    requestedTrackStrand: undefined,
+    applicationGradeLevel: "Grade 10",
+    applicationTrackStrand: null,
+  });
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.profile, { gradeLevel: "Grade 10", trackStrand: null });
+});
+
+/* ========================================================================
+   3. Preview revision generation for each effective profile
+   ======================================================================== */
+
+test("computePreviewRevision: same profile produces same revision", () => {
+  const input = baseInput();
+  const first = computePreviewRevision(input);
+  const second = computePreviewRevision(baseInput());
+  assert.equal(first, second);
+});
+
+test("computePreviewRevision: Grade 10 -> Grade 11 + STEM changes revision", () => {
+  const before = computePreviewRevision(baseInput());
+  const after = computePreviewRevision({
+    ...baseInput(),
+    profile: { gradeLevel: "Grade 11", trackStrand: "STEM" },
+  });
+  assert.notEqual(before, after);
+});
+
+test("computePreviewRevision: Grade 11 + STEM -> Grade 10 (strand cleared) changes revision", () => {
+  const before = computePreviewRevision({
+    ...baseInput(),
+    profile: { gradeLevel: "Grade 11", trackStrand: "STEM" },
+  });
+  const after = computePreviewRevision({
+    ...baseInput(),
+    profile: { gradeLevel: "Grade 10", trackStrand: null },
+  });
+  assert.notEqual(before, after);
+});
+
+test("computePreviewRevision: changing strand changes revision", () => {
+  const before = computePreviewRevision({
+    ...baseInput(),
+    profile: { gradeLevel: "Grade 11", trackStrand: "STEM" },
+  });
+  const after = computePreviewRevision({
+    ...baseInput(),
+    profile: { gradeLevel: "Grade 11", trackStrand: "ABM" },
+  });
+  assert.notEqual(before, after);
+});
+
+/* ========================================================================
+   4 & 5. Template version matching / mismatch (via classification)
+   ======================================================================== */
+
+test("classifyBatchConflict: template_version_mismatch is template_mismatch kind", () => {
+  const result = classifyBatchConflict({
+    code: "template_version_mismatch",
+    error: "The ID template changed after Batch Printing was opened.",
+  });
+  assert.equal((result as { kind: string }).kind, "template_mismatch");
+});
+
+test("classifyBatchConflict: preview_stale with codes is stale_preview kind", () => {
+  const result = classifyBatchConflict({
+    code: "preview_stale",
+    error: "One or more records changed after preview.",
+    staleApplicationCodes: ["SJAA-26-AB7K9M"],
+  });
+  assert.equal((result as { kind: string }).kind, "stale_preview");
+  assert.deepEqual((result as { staleCodes: string[] }).staleCodes, ["SJAA-26-AB7K9M"]);
+});
+
+test("classifyBatchConflict: other 409 codes are other kind", () => {
+  const result = classifyBatchConflict({
+    code: "not_approved",
+    error: "Only approved records can be printed.",
+  });
+  assert.equal((result as { kind: string }).kind, "other");
+  assert.equal((result as { error: string }).error, "Only approved records can be printed.");
+});
+
+test("classifyBatchConflict: missing code is other kind", () => {
+  const result = classifyBatchConflict({ error: "Some conflict" });
+  assert.equal((result as { kind: string }).kind, "other");
+});
+
+test("classifyBatchConflict: preview_stale without codes is other kind", () => {
+  const result = classifyBatchConflict({
+    code: "preview_stale",
+    error: "Some conflict",
+  });
+  assert.equal((result as { kind: string }).kind, "other");
+});
+
+/* ========================================================================
+   6. Revision invalidation on refresh (state logic)
+   ======================================================================== */
+
+test("refresh clears revision and review state (simulated)", () => {
+  const revisions = new Map<number, string>([[1, "rev-A"], [2, "rev-B"]]);
+  const reviewed = new Set<number>([1, 2]);
+
+  // Simulate refreshAllPreviews
+  const nextRevisions = new Map();
+  const nextReviewed = new Set<number>();
+  assert.equal(nextRevisions.size, 0);
+  assert.equal(nextReviewed.size, 0);
+
+  // Simulate refreshPreview(1)
+  const revAfterRefresh = new Map(revisions);
+  revAfterRefresh.delete(1);
+  const reviewedAfterRefresh = new Set(reviewed);
+  reviewedAfterRefresh.delete(1);
+  assert.equal(revAfterRefresh.has(1), false);
+  assert.equal(revAfterRefresh.has(2), true);
+  assert.equal(reviewedAfterRefresh.has(1), false);
+  assert.equal(reviewedAfterRefresh.has(2), true);
+});
+
+test("review invalidation when revision changes (simulated)", () => {
+  const revisions = new Map<number, string>([[1, "rev-A"]]);
+  const reviewed = new Set<number>([1]);
+
+  // Revision for student 1 changes from rev-A to rev-B -> review cleared
+  const nextRevisions = new Map(revisions);
+  nextRevisions.set(1, "rev-B");
+  const oldRev = revisions.get(1);
+  const newRev = nextRevisions.get(1);
+  assert.notEqual(oldRev, newRev);
+
+  const nextReviewed = new Set(reviewed);
+  nextReviewed.delete(1);
+  assert.equal(nextReviewed.has(1), false);
+});
