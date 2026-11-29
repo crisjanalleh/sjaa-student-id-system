@@ -17,6 +17,8 @@ export interface ModalProps {
   preventCloseWhileBusy?: boolean;
   className?: string;
   panelClassName?: string;
+  headerContent?: ReactNode;
+  footer?: ReactNode;
   "aria-describedby"?: string;
 }
 
@@ -143,6 +145,8 @@ export function Modal({
   preventCloseWhileBusy = false,
   className = "",
   panelClassName = "",
+  headerContent,
+  footer,
   "aria-describedby": ariaDescribedBy,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -305,7 +309,13 @@ export function Modal({
             </button>
           )}
         </div>
+        {headerContent && (
+          <div className="sjaa-modal-header-content px-5 pt-3 pb-3 border-b" style={{ borderColor: "var(--line)" }}>
+            {headerContent}
+          </div>
+        )}
         <div className="sjaa-modal-body p-5">{children}</div>
+        {footer && <div className="sjaa-modal-footer">{footer}</div>}
       </div>
     </div>,
     document.body

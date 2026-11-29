@@ -174,6 +174,7 @@ function StudentRecordReview({
   previewGeneration,
   onRevisionChange,
   onTemplateMismatch,
+  onProfileChange,
 }: {
   applicationId: number | null;
   profile: IssuanceAcademicProfile | null;
@@ -182,6 +183,7 @@ function StudentRecordReview({
   previewGeneration: number;
   onRevisionChange: (applicationId: number, revision: string | null) => void;
   onTemplateMismatch: () => void;
+  onProfileChange: (applicationId: number, change: Partial<IssuanceAcademicProfile>) => void;
 }) {
   const [data, setData] = useState<PreviewApplication | null>(null);
   const [validations, setValidations] = useState<CardValidationSnapshot[]>([]);
@@ -273,10 +275,8 @@ function StudentRecordReview({
               className="inp"
               value={profile.gradeLevel}
               onChange={(event) => {
-                // This will be handled by parent's updateProfile
-                event.preventDefault();
+                onProfileChange(applicationId, { gradeLevel: event.target.value as IssuanceAcademicProfile["gradeLevel"] });
               }}
-              disabled
             >
               {GRADE_LEVELS.map((gradeLevel) => (
                 <option key={gradeLevel} value={gradeLevel} selected={gradeLevel === profile.gradeLevel}>
@@ -291,6 +291,10 @@ function StudentRecordReview({
               id={`review-strand-${applicationId}`}
               className="inp"
               value={profile.trackStrand ?? ""}
+              onChange={(event) => {
+                const value = event.target.value;
+                onProfileChange(applicationId, { trackStrand: value || undefined });
+              }}
               disabled={profile.gradeLevel !== "Grade 11" && profile.gradeLevel !== "Grade 12"}
             >
               <option value="">Select strand</option>
@@ -511,6 +515,19 @@ export default function PrintSelect({
       return next;
     });
   };
+
+  const handleProfileChange = useCallback(
+    (applicationId: number, change: Partial<IssuanceAcademicProfile>) => {
+      updateProfile(applicationId, change);
+      // Clear strand when moving to a JHS grade
+      if (change.gradeLevel && change.gradeLevel !== "Grade 11" && change.gradeLevel !== "Grade 12") {
+        updateProfile(applicationId, { trackStrand: null });
+      }
+      // Trigger a fresh server preview for the updated profile
+      setPreviewGeneration((g) => g + 1);
+    },
+    [],
+  );
 
   const toggle = (id: number) => {
     if (!selected.has(id) && selected.size >= MAX_BATCH_SIZE) {
@@ -849,16 +866,12 @@ export default function PrintSelect({
           panelClassName="batch-print-review-modal"
           preventCloseWhileBusy={busy}
           showCloseButton={true}
-        >
-          <div className="batch-print-review-workspace" style={{ containerType: "inline-size" }}>
-            {/* Persistent header with batch summary */}
-            <header className="batch-print-review-header">
+          headerContent={
+            <div className="batch-print-review-header">
               <div className="batch-print-review-header-info">
                 <div className="batch-print-review-stats">
                   <span className="batch-print-review-stat">
                     <span className="batch-print-review-stat-value">{selected.size}</span>
-                    <span className="batch-print-review-stat-separator">/</span>
-                    <span>{selectedRows.length}</span>
                     <span>students selected</span>
                   </span>
                   <span className="batch-print-review-stat-separator" aria-hidden>·</span>
@@ -880,14 +893,56 @@ export default function PrintSelect({
                   {selectedRows.length - reviewedCount} student{selectedRows.length - reviewedCount === 1 ? "" : "s"} still need review
                 </p>
               )}
-            </header>
-
+            </div>
+          }
+          footer={
+            <footer className="batch-print-review-footer">
+              <label className="flex items-start gap-2 text-xs leading-relaxed cursor-pointer flex-1 min-w-[280px]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4"
+                  checked={profilesConfirmed}
+                  onChange={(event) => setProfilesConfirmed(event.target.checked)}
+                  disabled={!profilesValid}
+                />
+                <span>
+                  I verified each displayed grade and SHS strand against official school enrollment information. These values will be frozen for this card issuance.
+                </span>
+              </label>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button type="button" className="btn btn-outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-gold"
+                  onClick={createBatch}
+                  disabled={busy || !profilesConfirmed || !profilesValid || !allRevisionsLoaded || !allReviewed}
+                >
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
+                  Confirm & Print
+                </button>
+                {!allReviewed && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={refreshAllPreviews}
+                    disabled={busy}
+                  >
+                    Refresh all
+                  </button>
+                )}
+              </div>
+            </footer>
+          }
+        >
+          <div className="batch-print-review-workspace" style={{ containerType: "inline-size" }}>
             {/* Main content: master-detail layout */}
             <div className="batch-print-review-content">
               {/* Left panel — Student list */}
               <aside className="batch-print-student-list" aria-label="Selected students">
                 <div className="batch-print-student-list-header">Students to Review</div>
-                <div className="batch-print-student-list-items" role="listbox" aria-label="Select a student to review">
+                <div className="batch-print-student-list-items" aria-label="Select a student to review">
                   {selectedRows.map((r) => {
                     const status = getReviewStatus(r.id);
                     const isActive = previewedStudentId === r.id;
@@ -897,15 +952,14 @@ export default function PrintSelect({
                         type="button"
                         className={`batch-print-student-list-item ${isActive ? "active" : ""} ${status}`}
                         onClick={() => selectStudent(r.id)}
-                        role="option"
-                        aria-selected={isActive}
+                        aria-current={isActive ? "true" : undefined}
                         aria-label={`${r.name} (${r.code}) - ${status === "reviewed" ? "Reviewed" : status === "needs-review" ? "Needs review" : "Not viewed"}`}
                       >
                         <span className="batch-print-student-list-item-name truncate">{r.name}</span>
                         <div className="batch-print-student-list-item-meta">
                           <span className="batch-print-student-list-item-code">{r.code}</span>
                           <span className="batch-print-student-list-item-grade">{r.gradeLevel}</span>
-                          <span className="batch-print-student-list-item-status {status}">
+                          <span className={`batch-print-student-list-item-status ${status}`}>
                             {status === "reviewed" && <CheckCircle2 className="h-3 w-3" aria-hidden />}
                             {status === "needs-review" && <AlertCircle className="h-3 w-3" aria-hidden />}
                             {status === "not-viewed" && <span>●</span>}
@@ -983,6 +1037,7 @@ export default function PrintSelect({
                       previewGeneration={previewGeneration}
                       onRevisionChange={handleRevisionChange}
                       onTemplateMismatch={handleTemplateMismatch}
+                      onProfileChange={handleProfileChange}
                     />
 
                     {currentStudent && currentRevision && currentIsReviewed && (
@@ -1012,46 +1067,6 @@ export default function PrintSelect({
                 )}
               </div>
             </div>
-
-            {/* Persistent footer with actions */}
-            <footer className="batch-print-review-header" style={{ marginTop: "auto", borderRadius: "8px 8px 0 0", borderBottom: "none" }}>
-              <label className="flex items-start gap-2 text-xs leading-relaxed cursor-pointer flex-1 min-w-[280px]">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 h-4 w-4"
-                  checked={profilesConfirmed}
-                  onChange={(event) => setProfilesConfirmed(event.target.checked)}
-                  disabled={!profilesValid}
-                />
-                <span>
-                  I verified each displayed grade and SHS strand against official school enrollment information. These values will be frozen for this card issuance.
-                </span>
-              </label>
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <button type="button" className="btn btn-outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-gold"
-                  onClick={createBatch}
-                  disabled={busy || !profilesConfirmed || !profilesValid || !allRevisionsLoaded || !allReviewed}
-                >
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
-                  Confirm & Print
-                </button>
-                {!allReviewed && (
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={refreshAllPreviews}
-                    disabled={busy}
-                  >
-                    Refresh all
-                  </button>
-                )}
-              </div>
-            </footer>
           </div>
         </Modal>
       )}
