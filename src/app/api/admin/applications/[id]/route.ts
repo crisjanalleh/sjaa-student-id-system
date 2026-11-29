@@ -2,10 +2,12 @@ import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import {
+  academicTerms,
   applicationChangeHistory,
   printBatchItems,
   printBatches,
   studentApplications,
+  studentTermValidations,
 } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
@@ -22,6 +24,66 @@ export const dynamic = "force-dynamic";
 
 function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status });
+}
+
+/** Read-only preview of a single application's card data and validation records.
+ * Used only by the pre-print verification dialog. Admin-only, no mutations. */
+export async function GET(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { ctx, error } = await requireAdminApi();
+  if (error) return error;
+
+  const { id: rawId } = await params;
+  const id = Number.parseInt(rawId, 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    return json(400, { ok: false, error: "Invalid application id." });
+  }
+
+  const [app] = await db
+    .select({
+      applicationCode: studentApplications.applicationCode,
+      studentIdNumber: studentApplications.studentIdNumber,
+      firstName: studentApplications.firstName,
+      middleName: studentApplications.middleName,
+      lastName: studentApplications.lastName,
+      suffix: studentApplications.suffix,
+      gradeLevel: studentApplications.gradeLevel,
+      trackStrand: studentApplications.trackStrand,
+      emergencyContactName: studentApplications.emergencyContactName,
+      emergencyContactPhone: studentApplications.emergencyContactPhone,
+      address: studentApplications.address,
+      studentSignatureDataUrl: studentApplications.studentSignatureDataUrl,
+      photoStorageKey: studentApplications.photoStorageKey,
+    })
+    .from(studentApplications)
+    .where(and(eq(studentApplications.id, id), isNull(studentApplications.deletedAt)))
+    .limit(1);
+
+  if (!app) {
+    return json(404, { ok: false, error: "Application not found." });
+  }
+
+  const validationRows = await db
+    .select({
+      schoolYear: academicTerms.schoolYear,
+      semester: academicTerms.semester,
+      status: studentTermValidations.status,
+      source: studentTermValidations.source,
+      physicalValidatedOn: studentTermValidations.physicalValidatedOn,
+      gradeLevelAtValidation: studentTermValidations.gradeLevelAtValidation,
+      trackStrandAtValidation: studentTermValidations.trackStrandAtValidation,
+    })
+    .from(studentTermValidations)
+    .innerJoin(academicTerms, eq(academicTerms.id, studentTermValidations.academicTermId))
+    .where(eq(studentTermValidations.studentApplicationId, id));
+
+  return json(200, {
+    ok: true,
+    application: app,
+    validations: validationRows,
+  });
 }
 
 /** Administrator correction — permitted only before a record enters a print batch. */

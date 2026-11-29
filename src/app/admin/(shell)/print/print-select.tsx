@@ -1,12 +1,14 @@
 "use client";
 
-import { CheckSquare2, Loader2, Printer, Square, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, CheckSquare2, Loader2, Printer, Square, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import SelectField from "@/components/select-field";
-import type { CardValidationSnapshot } from "@/db/schema";
+import type { AdminTemplateConfig, CardValidationSnapshot } from "@/db/schema";
+import { ScaledIdCard } from "@/components/id-card";
+import { idCardDataFromApplication } from "@/lib/id-card-data";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
-import { validationGridFor } from "@/lib/id-validation-grid";
+import { validationGridFor, type ValidationGridRow } from "@/lib/id-validation-grid";
 import { isValidIssuanceAcademicProfile, type IssuanceAcademicProfile } from "@/lib/issuance-profile";
 
 const MAX_BATCH_SIZE = 100;
@@ -22,15 +24,210 @@ type Row = {
   approvedAt: string | null;
 };
 
+type PreviewApplication = {
+  applicationCode: string;
+  studentIdNumber: string;
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  suffix: string | null;
+  gradeLevel: string;
+  trackStrand: string | null;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  address: string;
+  studentSignatureDataUrl: string | null;
+  photoStorageKey: string | null;
+};
+
+function defaultProfile(application: Row): IssuanceAcademicProfile {
+  return {
+    gradeLevel: application.gradeLevel,
+    trackStrand:
+      application.gradeLevel === "Grade 11" || application.gradeLevel === "Grade 12"
+        ? application.trackStrand
+        : null,
+  };
+}
+
+async function fetchStudentPreview(applicationId: number): Promise<PreviewApplication> {
+  const response = await fetch(`/api/admin/applications/${applicationId}`, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`Could not load the student preview (HTTP ${response.status}).`);
+  }
+  const data = (await response.json()) as
+    | { ok?: boolean; error?: string; application?: PreviewApplication }
+    | null;
+  if (!data?.ok || !data.application) {
+    throw new Error(data?.error || "The server returned an invalid preview response.");
+  }
+  return data.application;
+}
+
+function ValidationSummary({
+  rows,
+  outOfRange,
+  issueYear,
+}: {
+  rows: ValidationGridRow[];
+  outOfRange: CardValidationSnapshot[];
+  issueYear: string;
+}) {
+  const hasValidated = rows.some((row) => row.firstSemester || row.secondSemester);
+  return (
+    <section
+      className="rounded-lg border p-3 bg-[var(--elevated)]"
+      style={{ borderColor: "var(--line)" }}
+    >
+      <h4 className="text-xs font-bold text-[var(--ink)] mb-2">Validation summary</h4>
+      <table className="text-xs w-full">
+        <thead>
+          <tr>
+            <th className="text-left text-muted">School year</th>
+            <th className="text-left text-muted">First semester</th>
+            <th className="text-left text-muted">Second semester</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.schoolYear} className="border-t" style={{ borderColor: "var(--line)" }}>
+              <td className="py-1">{row.label}</td>
+              <td className="py-1">
+                {row.firstSemester ? (
+                  <span className="text-[var(--success)]">Validated</span>
+                ) : (
+                  "Not validated"
+                )}
+              </td>
+              <td className="py-1">
+                {row.secondSemester ? (
+                  <span className="text-[var(--success)]">Validated</span>
+                ) : (
+                  "Not validated"
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {outOfRange.length > 0 && (
+        <p className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800" role="status">
+          {outOfRange.length} validation record{outOfRange.length === 1 ? "" : "s"} recorded outside
+          the displayed card history (issue year {issueYear}) and will not appear on the card.
+        </p>
+      )}
+      {!hasValidated && (
+        <p className="mt-2 text-xs text-muted">
+          No validated semesters are recorded for this student. This does not prevent initial ID
+          issuance.
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Renders the live ID card preview for one application.
+ *
+ * Remounts when `applicationId` changes (via `key` in the caller) so a previous
+ * student's card data is never shown while a different student is selected.
+ * Card data is fetched lazily for this student only; signature data is never
+ * downloaded for unselected applications.
+ */
+function StudentPreviewCard({
+  applicationId,
+  profile,
+  validations,
+  template,
+}: {
+  applicationId: number | null;
+  profile: IssuanceAcademicProfile | null;
+  validations: CardValidationSnapshot[];
+  template: AdminTemplateConfig;
+}) {
+  const [data, setData] = useState<PreviewApplication | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const requestId = useRef(0);
+
+  useEffect(() => {
+    if (applicationId === null) return;
+    const id = ++requestId.current;
+    fetchStudentPreview(applicationId)
+      .then((application) => {
+        if (id !== requestId.current) return;
+        setData(application);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (id !== requestId.current) return;
+        setError(err instanceof Error ? err.message : "Could not load the student preview.");
+        setLoading(false);
+      });
+  }, [applicationId]);
+
+  if (applicationId === null || !profile) return null;
+  if (error) {
+    return (
+      <p className="mb-3 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/8 px-3 py-2 text-xs text-[var(--ink)]" role="alert">
+        <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" aria-hidden />
+        {error}
+      </p>
+    );
+  }
+  if (loading) return <p className="text-xs text-muted">Loading card preview…</p>;
+  if (!data) return null;
+
+  const cardData = idCardDataFromApplication(data, profile);
+  const photoUrl = data.photoStorageKey ? `/api/admin/applications/${applicationId}/photo` : null;
+  const grid = validationGridFor(template.schoolYear, profile.gradeLevel, validations);
+
+  return (
+    <section className="mt-4 rounded-xl border p-4 bg-[var(--card)]/50" style={{ borderColor: "var(--line)" }} aria-labelledby="preview-title">
+      <h3 id="preview-title" className="text-sm font-bold text-[var(--ink)] mb-2">
+        ID Card Preview
+      </h3>
+      <p className="text-muted text-xs mb-3">
+        Inspect the actual card for each selected student before creating the batch.
+      </p>
+
+      <div className="grid gap-4 lg:grid-cols-2 items-start">
+        <div className="flex flex-col items-center min-w-0">
+          <p className="text-xs text-muted mb-1">Front</p>
+          <ScaledIdCard
+            scale={1.2}
+            variant="front"
+            data={cardData}
+            template={template}
+            photoUrl={photoUrl}
+          />
+        </div>
+        <div className="flex flex-col items-center min-w-0">
+          <p className="text-xs text-muted mb-1">Back — validation grid</p>
+          <ScaledIdCard
+            scale={1.2}
+            variant="back"
+            data={cardData}
+            template={template}
+            photoUrl={photoUrl}
+            validations={validations}
+          />
+        </div>
+      </div>
+      <ValidationSummary rows={grid.rows} outOfRange={grid.outOfRange} issueYear={template.schoolYear} />
+    </section>
+  );
+}
+
 export default function PrintSelect({
   applications,
   csrfToken,
-  issueSchoolYear,
+  template,
 }: {
   applications: Row[];
   csrfToken: string;
-  issueSchoolYear: string;
+  template: AdminTemplateConfig;
 }) {
+  const issueSchoolYear = template.schoolYear;
   const router = useRouter();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -38,6 +235,7 @@ export default function PrintSelect({
   const [error, setError] = useState("");
   const [profiles, setProfiles] = useState<Record<number, IssuanceAcademicProfile>>({});
   const [profilesConfirmed, setProfilesConfirmed] = useState(false);
+  const [previewedStudentId, setPreviewedStudentId] = useState<number | null>(null);
   const requestInFlight = useRef(false);
 
   const selectableApplications = applications.slice(0, MAX_BATCH_SIZE);
@@ -72,18 +270,26 @@ export default function PrintSelect({
       }));
   });
 
+  const selectedIds = selectedRows.map((r) => r.id);
+
   const beginConfirmation = () => {
     setError("");
-    setProfiles(Object.fromEntries(selectedRows.map((application) => [
-      application.id,
-      {
-        gradeLevel: application.gradeLevel,
-        trackStrand: application.gradeLevel === "Grade 11" || application.gradeLevel === "Grade 12"
-          ? application.trackStrand
-          : null,
-      },
-    ])));
+    setProfiles(
+      Object.fromEntries(
+        selectedRows.map((application) => [
+          application.id,
+          {
+            gradeLevel: application.gradeLevel,
+            trackStrand:
+              application.gradeLevel === "Grade 11" || application.gradeLevel === "Grade 12"
+                ? application.trackStrand
+                : null,
+          },
+        ]),
+      ),
+    );
     setProfilesConfirmed(false);
+    setPreviewedStudentId(selectedRows[0]?.id ?? null);
     setConfirmOpen(true);
   };
 
@@ -117,6 +323,10 @@ export default function PrintSelect({
       allSelected ? new Set() : new Set(selectableApplications.map((a) => a.id)),
     );
   };
+
+  function selectStudent(id: number) {
+    setPreviewedStudentId(id);
+  }
 
   async function createBatch() {
     if (busy || requestInFlight.current) return;
@@ -165,6 +375,20 @@ export default function PrintSelect({
     }
   }
 
+  const currentStudent =
+    previewedStudentId === null
+      ? null
+      : (selectedRows.find((r) => r.id === previewedStudentId) ?? null);
+  const currentProfile =
+    currentStudent === null
+      ? null
+      : (profiles[currentStudent.id] ?? defaultProfile(currentStudent));
+  const currentValidations = currentStudent?.validations ?? [];
+
+  const previewIndex = previewedStudentId === null ? -1 : selectedIds.indexOf(previewedStudentId);
+  const hasPrev = previewIndex > 0;
+  const hasNext = previewIndex >= 0 && previewIndex < selectedIds.length - 1;
+
   return (
     <section>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--card)]/60 px-5 py-3.5">
@@ -209,7 +433,7 @@ export default function PrintSelect({
       {applications.length === 0 ? (
         <div className="px-6 py-16 text-center">
           <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--field-bg)] border border-[var(--line)] text-muted">
-            <Printer className="h-7 w-7" aria-hidden />
+            <Printer className="h-7 w-7" />
           </div>
           <p className="font-bold text-base text-[var(--ink)]">Nothing waiting to print</p>
           <p className="text-muted mt-1 text-xs max-w-sm mx-auto">
@@ -273,6 +497,65 @@ export default function PrintSelect({
               <li>keep the existing one-initial-print-per-application restriction</li>
             </ul>
             <p className="mb-2 text-xs font-semibold text-[var(--ink)]">Confirm each current academic profile against official school information:</p>
+
+            {/* ID card preview for the currently inspected student */}
+            {selectedRows.length > 0 && (
+              <>
+                <div className="flex flex-wrap items-center gap-2 mb-3">
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={!hasPrev}
+                    onClick={() => selectStudent(selectedIds[previewIndex - 1])}
+                  >
+                    <ChevronLeft className="h-4 w-4" aria-hidden /> Previous student
+                  </button>
+                  <SelectField
+                    id="preview_student"
+                    className="inp"
+                    value={String(previewedStudentId)}
+                    onChange={(event) => selectStudent(Number(event.target.value))}
+                    aria-label="Select student to preview"
+                  >
+                    {selectedRows.map((r) => (
+                      <option key={r.id} value={String(r.id)}>
+                        {r.name} · {r.code}
+                      </option>
+                    ))}
+                  </SelectField>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={!hasNext}
+                    onClick={() => selectStudent(selectedIds[previewIndex + 1])}
+                  >
+                    Next student <ChevronRight className="h-4 w-4" aria-hidden />
+                  </button>
+                  <span className="text-xs text-muted">
+                    Previewing student {previewIndex + 1} of {selectedRows.length}
+                  </span>
+                </div>
+
+                {currentStudent && (
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="font-mono font-semibold text-xs">{currentStudent.code}</span>
+                    <span className="text-sm font-semibold text-[var(--ink)] truncate max-w-xs">
+                      {currentStudent.name}
+                    </span>
+                  </div>
+                )}
+
+                {/* keyed so the preview remounts (and refetches) when the student changes */}
+                <StudentPreviewCard
+                  key={String(previewedStudentId)}
+                  applicationId={currentStudent?.id ?? null}
+                  profile={currentProfile}
+                  validations={currentValidations}
+                  template={template}
+                />
+              </>
+            )}
+
             {outOfRangeRecords.length > 0 && (
               <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800" role="status">
                 Warning: {outOfRangeRecords.length} validation record{outOfRangeRecords.length === 1 ? "" : "s"} fall outside the card rows and will not appear: {outOfRangeRecords.map((record) => `${record.code} ${record.schoolYear} ${record.semester} (${record.status})`).join("; ")}.

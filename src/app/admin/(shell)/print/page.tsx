@@ -9,7 +9,7 @@ import { applicationListColumns } from "@/db/columns";
 import { academicTerms, adminUsers, printBatchItems, printBatches, studentApplications, studentTermValidations, type CardValidationSnapshot } from "@/db/schema";
 import { getAdminContext } from "@/lib/auth";
 import { formatDateTime, fullName } from "@/lib/format";
-import { getTemplateConfig, templateSnapshot } from "@/lib/template";
+import { getTemplateConfig, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
 import { ADMIN_PAGE_SIZE } from "@/lib/admin-pagination";
 import PrintSelect from "./print-select";
 import BatchProgressCell from "./batch-progress-cell";
@@ -60,7 +60,7 @@ export default async function PrintSelectPage({
     listRecentSummaries(PAGE_SIZE),
     getTemplateConfig(),
   ]);
-  const issueSchoolYear = templateSnapshot(templateRow).schoolYear;
+  const template = normalizeTemplateSnapshot(templateSnapshot(templateRow));
   const totalPages = Math.max(1, Math.ceil(Number(totalApproved) / PAGE_SIZE));
   const summaryById = new Map(summaries.map((entry) => [entry.batchId, entry]));
   const page = Math.min(requestedPage, totalPages);
@@ -216,7 +216,7 @@ export default async function PrintSelectPage({
           key={page}
           applications={serialized}
           csrfToken={ctx!.csrfToken}
-          issueSchoolYear={issueSchoolYear}
+          template={template}
         />
         {Number(totalApproved) > 0 && (
           <Pager
