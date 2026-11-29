@@ -261,8 +261,8 @@ export default function PrintSelect({
       {/* Batch summary confirmation */}
       {confirmOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm batch print">
-          <div className="modal-panel p-5">
-            <h3 className="mb-2 text-sm font-bold">Confirm Batch Print</h3>
+          <div className="modal-panel !max-w-3xl p-6">
+            <h3 className="mb-2 text-base font-bold text-[var(--ink)]">Confirm Batch Print</h3>
             <p className="text-muted mb-3 text-xs leading-relaxed">
               You are about to create a print batch for <strong>{selected.size}</strong> ID card
               {selected.size === 1 ? "" : "s"} for issue year <strong>{issueSchoolYear}</strong>. This will:
@@ -272,18 +272,18 @@ export default function PrintSelect({
               <li>use the active template version without changing the original application data</li>
               <li>keep the existing one-initial-print-per-application restriction</li>
             </ul>
-            <p className="mb-2 text-xs font-semibold">Confirm each current academic profile against official school information:</p>
+            <p className="mb-2 text-xs font-semibold text-[var(--ink)]">Confirm each current academic profile against official school information:</p>
             {outOfRangeRecords.length > 0 && (
               <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800" role="status">
                 Warning: {outOfRangeRecords.length} validation record{outOfRangeRecords.length === 1 ? "" : "s"} fall outside the card rows and will not appear: {outOfRangeRecords.map((record) => `${record.code} ${record.schoolYear} ${record.semester} (${record.status})`).join("; ")}.
               </p>
             )}
-            <div className="max-h-64 space-y-3 overflow-y-auto rounded-md border p-2" style={{ borderColor: "var(--line)" }}>
+            <div className="max-h-64 space-y-2.5 overflow-y-auto rounded-lg border p-3" style={{ borderColor: "var(--line)" }}>
               {selectedRows.map((r) => (
-                <div key={r.id} className="grid gap-2 rounded-md border p-2 sm:grid-cols-[minmax(0,1fr)_150px_180px]" style={{ borderColor: "var(--line)" }}>
+                <div key={r.id} className="grid items-center gap-3 rounded-lg border p-3 sm:grid-cols-[minmax(180px,1fr)_160px_220px]" style={{ borderColor: "var(--line)" }}>
                   <div className="min-w-0 text-xs">
-                    <span className="font-mono font-semibold">{r.code}</span>
-                    <p className="text-muted truncate">{r.name}</p>
+                    <span className="font-mono font-semibold text-[var(--ink)]">{r.code}</span>
+                    <p className="text-muted mt-0.5 truncate">{r.name}</p>
                   </div>
                   <div>
                     <label className="lbl" htmlFor={`issue-grade-${r.id}`}>Current grade</label>

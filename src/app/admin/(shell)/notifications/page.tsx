@@ -3,6 +3,7 @@ import CountIndicator from "@/components/live-sync";
 import { Bell, BellOff, Check, ChevronRight, Filter, Search, Tag, X } from "lucide-react";
 import SortIcon from "@/components/sort-icon";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { FilterForm, FilterSubmit, ListCard, ListLink, Pager } from "@/components/list-card";
 import SelectField from "@/components/select-field";
 import { db } from "@/db";
@@ -14,6 +15,7 @@ import { getAdminContext } from "@/lib/auth";
 import { friendlyDeliveryError } from "@/lib/delivery-error";
 import { formatDateTime, maskEmail } from "@/lib/format";
 import { ADMIN_PAGE_SIZE } from "@/lib/admin-pagination";
+import NotificationsLiveSync from "./notifications-live-sync";
 import RetryButton from "./retry-button";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +38,7 @@ export default async function NotificationsPage({
 }) {
   const sp = await searchParams;
   const ctx = await getAdminContext();
+  if (!ctx) redirect("/admin/login");
 
   const rawStatus = firstParam(sp.status);
   const rawType = firstParam(sp.type);
@@ -50,10 +53,22 @@ export default async function NotificationsPage({
 
   const where = conditions.length ? and(...conditions) : undefined;
 
-  const [{ total }] = await db
-    .select({ total: sql<number>`count(*)` })
-    .from(notificationLogs)
-    .where(where);
+  const [[{ total }], [syncRow]] = await Promise.all([
+    db
+      .select({ total: sql<number>`count(*)` })
+      .from(notificationLogs)
+      .where(where),
+    db
+      .select({
+        total: sql<number>`count(*)`,
+        pending: sql<number>`coalesce(sum(case when ${notificationLogs.sentStatus} = 'pending' then 1 else 0 end), 0)`,
+        latestId: sql<number>`coalesce(max(${notificationLogs.id}), 0)`,
+        latestUpdatedAt: sql<string>`coalesce(date_format(max(${notificationLogs.updatedAt}), '%Y-%m-%dT%H:%i:%s.%fZ'), '')`,
+      })
+      .from(notificationLogs),
+  ]);
+  const syncKey = `${Number(syncRow?.total ?? 0)}:${Number(syncRow?.pending ?? 0)}:${Number(syncRow?.latestId ?? 0)}:${syncRow?.latestUpdatedAt ?? ""}`;
+  const hasPending = Number(syncRow?.pending ?? 0) > 0;
   const totalPages = Math.max(1, Math.ceil(Number(total) / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
 
@@ -112,6 +127,8 @@ export default async function NotificationsPage({
         </div>
       </div>
 
+      <NotificationsLiveSync syncKey={syncKey} hasPending={hasPending} />
+
       {/* Notification Log Card */}
       <ListCard className="card overflow-hidden border border-[var(--line)] bg-[var(--elevated)] shadow-sm">
         {/* Filters Header Bar */}
@@ -146,12 +163,12 @@ export default async function NotificationsPage({
               </SelectField>
             </div>
             <div className="flex flex-wrap items-center gap-2 pt-1 sm:col-span-2 lg:col-span-1">
-              <FilterSubmit>
-                <Search className="h-4 w-4" aria-hidden /> Filter
+              <FilterSubmit className="btn btn-primary min-h-[calc(19.6px+var(--d-inp-y)*2+2px)] px-3.5" aria-label="Search">
+                <Search className="h-4 w-4" aria-hidden />
               </FilterSubmit>
               {hasFilters && (
-                <ListLink href="/admin/notifications" className="btn btn-ghost btn-sm gap-1 text-xs">
-                  <X className="h-3.5 w-3.5" aria-hidden /> Clear
+                <ListLink href="/admin/notifications" className="btn btn-ghost min-h-[calc(19.6px+var(--d-inp-y)*2+2px)] px-3.5" aria-label="Clear filters">
+                  <X className="h-4 w-4" aria-hidden />
                 </ListLink>
               )}
             </div>
@@ -233,7 +250,7 @@ export default async function NotificationsPage({
                       (log.sentStatus === "pending" && pendingStale) ? (
                         <RetryButton id={log.id} csrfToken={ctx!.csrfToken} />
                       ) : log.sentStatus === "pending" ? (
-                        <span className="text-muted text-xs">Queued or sending — refresh to check status</span>
+                        <span className="text-muted text-xs">Queued or sending — updating automatically</span>
                       ) : (
                         <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold" style={{ color: "var(--success)" }}>
                           <Check className="h-3.5 w-3.5" aria-hidden /> No action needed

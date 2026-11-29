@@ -1,6 +1,29 @@
 "use client";
 
-import { BadgeCheck, ChevronLeft, ChevronRight, Download, Plus, Search, ShieldCheck, X } from "lucide-react";
+import {
+  BadgeCheck,
+  Ban,
+  Calendar,
+  CalendarDays,
+  CalendarPlus,
+  CalendarRange,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Filter,
+  GraduationCap,
+  Layers,
+  Lock,
+  Play,
+  Search,
+  ShieldCheck,
+  UserX,
+  Users,
+  X,
+} from "lucide-react";
+import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import SelectField from "@/components/select-field";
 import { readJsonResponse } from "@/lib/client-response";
@@ -171,6 +194,14 @@ export default function ValidationManager({
 
   async function createTerm(event: FormEvent) {
     event.preventDefault();
+    if (!createStartsOn || !createEndsOn) {
+      setError("Start date and end date are required.");
+      return;
+    }
+    if (createStartsOn > createEndsOn) {
+      setError("End date must be on or after the start date.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -311,197 +342,472 @@ export default function ValidationManager({
     ["revoked", "Revoked"],
   ];
 
+  const validationProgress = listing.summary.eligible > 0
+    ? Math.round((listing.summary.validated / listing.summary.eligible) * 100)
+    : 0;
+
+  const summaryItems = [
+    { key: "", label: "Eligible", value: listing.summary.eligible, icon: Users, accent: "var(--academic-blue)" },
+    { key: "validated", label: "Validated", value: listing.summary.validated, icon: CheckCircle2, accent: "var(--st-claimed)" },
+    { key: "not_yet_validated", label: "Not yet validated", value: listing.summary.notYetValidated, icon: Clock, accent: "var(--st-pending)" },
+    { key: "not_enrolled", label: "Not enrolled", value: listing.summary.notEnrolled, icon: UserX, accent: "var(--muted)" },
+    { key: "exempt", label: "Exempt", value: listing.summary.exempt, icon: ShieldCheck, accent: "var(--academic-blue)" },
+    { key: "revoked", label: "Revoked", value: listing.summary.revoked, icon: Ban, accent: "var(--danger)" },
+  ] as const;
+
+  const hasFilters = Boolean(search || searchText || grade || strand || status);
+
   return (
-    <div className="mx-auto max-w-7xl space-y-5 pb-12">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-muted text-xs font-bold uppercase tracking-wider">Student records</p>
-          <h1 className="mt-1 flex items-center gap-2 text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-            <ShieldCheck className="h-6 w-6 text-[var(--academic-blue)]" aria-hidden />
-            Semester Validation
-          </h1>
-          <p className="text-muted mt-1 max-w-2xl text-sm">
-            Record official enrollment checks independently from ID issuance. No student is validated automatically.
-          </p>
-        </div>
-        {selectedTerm && (
-          <a className="btn btn-outline btn-sm" href={`/api/admin/validation/export?termId=${selectedTerm.id}`}>
-            <Download className="h-4 w-4" aria-hidden /> Export CSV
-          </a>
-        )}
-      </header>
+    <div className="mx-auto max-w-7xl space-y-6 pb-12">
+      {/* Breadcrumb & Page Head */}
+      <div className="space-y-2">
+        <nav className="flex items-center gap-1.5 text-xs text-muted font-medium" aria-label="Breadcrumb">
+          <Link href="/admin" className="hover:text-[var(--ink)] transition-colors">
+            Dashboard
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5 opacity-60" aria-hidden />
+          <span className="text-[var(--ink)] font-semibold">Semester Validation</span>
+        </nav>
 
-      {error && <p className="rounded-lg border px-3 py-2 text-sm" style={{ borderColor: "var(--danger)", color: "var(--danger)" }} role="alert">{error}</p>}
-      {notice && <p className="rounded-lg border px-3 py-2 text-sm" style={{ borderColor: "var(--success)", color: "var(--success)" }} role="status">{notice}</p>}
-
-      <section className="card grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div>
-          <label className="lbl" htmlFor="validation_term">Academic term</label>
-          <SelectField id="validation_term" className="inp" value={termId} onChange={(event) => { setTermId(event.target.value); setPage(1); }}>
-            {!terms.length && <option value="">No terms created</option>}
-            {terms.map((term) => (
-              <option key={term.id} value={term.id}>
-                {term.schoolYear} · {SEMESTER_LABEL[term.semester]} · {term.status}
-              </option>
-            ))}
-          </SelectField>
-          {selectedTerm && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-              <span className={`badge ${selectedTerm.status === "open" ? "badge-approved" : selectedTerm.status === "closed" ? "badge-neutral" : "badge-pending"}`}>
-                {selectedTerm.status}
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+          <div>
+            <h1 className="flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-[var(--ink)]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--academic-blue)]/12 text-[var(--academic-blue)] ring-1 ring-[var(--academic-blue)]/20 shadow-xs">
+                <ShieldCheck className="h-5 w-5" aria-hidden />
               </span>
-              <span className="font-semibold">{selectedTerm.schoolYear} · {SEMESTER_LABEL[selectedTerm.semester]}</span>
-              {selectedTerm.startsOn && <span className="text-muted">Starts {selectedTerm.startsOn}</span>}
-              {selectedTerm.endsOn && <span className="text-muted">Ends {selectedTerm.endsOn}</span>}
-            </div>
-          )}
-          {selectedTerm?.status === "draft" && (
-            <button type="button" className="btn btn-primary btn-sm mt-3" onClick={() => void setTermStatus("open")} disabled={busy}>
-              Open term for validation
-            </button>
-          )}
-          {selectedTerm?.status === "open" && (
-            <button type="button" className="btn btn-outline btn-sm mt-3" onClick={() => void setTermStatus("closed")} disabled={busy}>
-              Close term
-            </button>
-          )}
-          {selectedTerm?.status === "closed" && (
-            <p className="text-muted mt-3 text-xs">Closed terms cannot receive ordinary changes. Use Historical Validation Entry only when verifying a physical ID stamp/sticker.</p>
+              Semester Validation
+            </h1>
+            <p className="text-muted mt-1 max-w-2xl text-sm">
+              Record official enrollment checks independently from ID issuance. No student is validated automatically.
+            </p>
+          </div>
+          {selectedTerm && (
+            <a className="btn btn-outline btn-sm" href={`/api/admin/validation/export?termId=${selectedTerm.id}`}>
+              <Download className="h-4 w-4" aria-hidden /> Export CSV
+            </a>
           )}
         </div>
+      </div>
 
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={createTerm}>
-          <h2 className="text-sm font-bold sm:col-span-2">Create a term</h2>
-          <div>
-            <label className="lbl" htmlFor="term_year">School year</label>
-            <input id="term_year" className="inp" value={createYear} onChange={(event) => setCreateYear(event.target.value)} placeholder="2026-2027" required />
+      {error && (
+        <p className="rounded-xl border px-4 py-3 text-sm font-medium" style={{ borderColor: "var(--danger)", background: "color-mix(in srgb, var(--danger) 8%, var(--card))", color: "var(--danger)" }} role="alert">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="rounded-xl border px-4 py-3 text-sm font-medium" style={{ borderColor: "var(--success)", background: "color-mix(in srgb, var(--success) 8%, var(--card))", color: "var(--success)" }} role="status">
+          {notice}
+        </p>
+      )}
+
+      {/* Term Overview Card — placed at top before other cards */}
+      {selectedTerm && (
+        <section className="card overflow-hidden border border-[var(--line)] bg-[var(--elevated)] shadow-sm" aria-label="Validation summary">
+          {/* Header: term identity + completion percent */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--card)]/60 px-5 py-3.5">
+            <div className="flex items-center gap-3">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--academic-blue)]/12 text-[var(--academic-blue)]">
+                <BadgeCheck className="h-4 w-4" aria-hidden />
+              </span>
+              <div>
+                <p className="text-sm font-bold text-[var(--ink)] leading-tight">
+                  {selectedTerm.schoolYear} · {SEMESTER_LABEL[selectedTerm.semester]}
+                </p>
+                <p className="text-muted text-[11px] mt-0.5 leading-tight">
+                  {selectedTerm.startsOn && selectedTerm.endsOn
+                    ? `${selectedTerm.startsOn} → ${selectedTerm.endsOn}`
+                    : selectedTerm.startsOn
+                    ? `Starts ${selectedTerm.startsOn}`
+                    : "No term dates set"}
+                </p>
+              </div>
+              <span className={`badge ${selectedTerm.status === "open" ? "badge-claimed" : selectedTerm.status === "closed" ? "badge-neutral" : "badge-pending"}`}>
+                {selectedTerm.status === "open" ? "Active" : selectedTerm.status === "closed" ? "Closed" : "Draft"}
+              </span>
+            </div>
+            <div className="text-right text-xs">
+              <p className="text-base font-extrabold text-[var(--ink)] tabular-nums leading-tight">{validationProgress}%</p>
+              <p className="text-muted text-[11px] font-medium">completion</p>
+            </div>
           </div>
-          <div>
-            <label className="lbl" htmlFor="term_semester">Semester</label>
-            <SelectField id="term_semester" className="inp" value={createSemester} onChange={(event) => setCreateSemester(event.target.value as Term["semester"])}>
-              <option value="first">First Semester</option>
-              <option value="second">Second Semester</option>
-            </SelectField>
+
+          {/* Stats grid: 6 clickable filter tiles */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y divide-[var(--line)] lg:divide-x lg:divide-y-0">
+            {summaryItems.map((item) => {
+              const Icon = item.icon;
+              const active = status === item.key && item.key !== "";
+              const pct = listing.summary.eligible > 0 && item.key !== ""
+                ? Math.round((item.value / listing.summary.eligible) * 100)
+                : null;
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => {
+                    setStatus((current) => (current === item.key ? "" : item.key));
+                    setPage(1);
+                  }}
+                  className="group flex flex-col gap-1.5 px-4 py-4 text-left transition-colors hover:bg-[var(--card)]/70"
+                  style={active ? { background: "color-mix(in srgb, var(--academic-blue) 9%, var(--card))", boxShadow: "inset 0 -2px 0 var(--academic-blue)" } : undefined}
+                  title={item.key ? `Click to filter by ${item.label.toLowerCase()}` : "Show all eligible students"}
+                  aria-pressed={active}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-muted text-[10px] font-bold uppercase tracking-wide truncate">{item.label}</span>
+                    <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: item.accent }} aria-hidden />
+                  </div>
+                  <p className="text-[1.6rem] font-extrabold tracking-tight text-[var(--ink)] tabular-nums leading-none">
+                    {item.value.toLocaleString()}
+                  </p>
+                  {pct !== null && (
+                    <p className="text-muted text-[10px] font-semibold tabular-nums">{pct}% of eligible</p>
+                  )}
+                  {item.key === "" && listing.summary.eligible > 0 && (
+                    <p className="text-muted text-[10px] font-semibold">{listing.pageSize ?? 25} per page</p>
+                  )}
+                </button>
+              );
+            })}
           </div>
-          <div>
-            <label className="lbl" htmlFor="term_start">Start date (optional)</label>
-            <input id="term_start" className="inp" type="date" value={createStartsOn} onChange={(event) => setCreateStartsOn(event.target.value)} />
+        </section>
+      )}
+
+      {/* Academic Term & Create a Term */}
+      <section className="card overflow-hidden border border-[var(--line)] bg-[var(--elevated)] shadow-sm">
+        <div className="grid divide-y divide-[var(--line)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+          {/* Academic Term Panel */}
+          <div className="flex flex-col">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--card)]/60 px-5 py-3.5">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--academic-blue)]/12 text-[var(--academic-blue)]">
+                  <CalendarRange className="h-3.5 w-3.5" aria-hidden />
+                </span>
+                Academic Term
+              </h2>
+              {selectedTerm && (
+                <span className={`badge ${selectedTerm.status === "open" ? "badge-claimed" : selectedTerm.status === "closed" ? "badge-neutral" : "badge-pending"}`}>
+                  {selectedTerm.status === "open" ? "Active" : selectedTerm.status === "closed" ? "Closed" : "Draft"}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-1 flex-col justify-between gap-4 p-5">
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <label className="lbl" htmlFor="validation_term">
+                    <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>Selected Term</span>
+                  </label>
+                  <SelectField
+                    id="validation_term"
+                    className="inp w-full"
+                    value={termId}
+                    onChange={(event) => { setTermId(event.target.value); setPage(1); }}
+                  >
+                    {!terms.length && <option value="">No terms created</option>}
+                    {terms.map((term) => (
+                      <option key={term.id} value={term.id}>
+                        {term.schoolYear} · {SEMESTER_LABEL[term.semester]} · {term.status}
+                      </option>
+                    ))}
+                  </SelectField>
+                </div>
+
+                {selectedTerm && (
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--card)]/60 px-4 py-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-[var(--ink)]">
+                        {selectedTerm.schoolYear} · {SEMESTER_LABEL[selectedTerm.semester]}
+                      </span>
+                      <span className="text-muted inline-flex items-center gap-1.5">
+                        <Calendar className="h-3.5 w-3.5 opacity-75" aria-hidden />
+                        {selectedTerm.startsOn || selectedTerm.endsOn
+                          ? `${selectedTerm.startsOn ?? "—"} to ${selectedTerm.endsOn ?? "—"}`
+                          : "No term dates set"}
+                      </span>
+                    </div>
+                    {selectedTerm.status === "closed" && (
+                      <p className="text-muted mt-2 border-t border-[var(--line)] pt-2 leading-relaxed">
+                        Closed terms cannot receive ordinary changes. Use Historical Validation Entry only when verifying a physical ID stamp/sticker.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {selectedTerm && (selectedTerm.status === "draft" || selectedTerm.status === "open") && (
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] pt-4">
+                  {selectedTerm.status === "draft" && (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void setTermStatus("open")} disabled={busy}>
+                      <Play className="h-3.5 w-3.5" aria-hidden /> Activate term
+                    </button>
+                  )}
+                  {selectedTerm.status === "open" && (
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => void setTermStatus("closed")} disabled={busy} style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
+                      <Lock className="h-3.5 w-3.5" aria-hidden /> Close term
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
-          <div>
-            <label className="lbl" htmlFor="term_end">End date (optional)</label>
-            <input id="term_end" className="inp" type="date" value={createEndsOn} onChange={(event) => setCreateEndsOn(event.target.value)} />
-          </div>
-          <button type="submit" className="btn btn-outline btn-sm sm:col-span-2 sm:justify-self-start" disabled={busy}>
-            <Plus className="h-4 w-4" aria-hidden /> Create draft term
-          </button>
-        </form>
+
+          {/* Create a Term Panel */}
+          <form className="flex flex-col" onSubmit={createTerm}>
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--card)]/60 px-5 py-3.5">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--academic-blue)]/12 text-[var(--academic-blue)]">
+                  <CalendarPlus className="h-3.5 w-3.5" aria-hidden />
+                </span>
+                Create a Term
+              </h2>
+              <span className="text-muted text-[11px] font-semibold">Starts as draft</span>
+            </div>
+
+            <div className="flex flex-1 flex-col justify-between gap-4 p-5">
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="lbl" htmlFor="term_year">
+                    <GraduationCap className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>School year</span>
+                  </label>
+                  <input
+                    id="term_year"
+                    className="inp w-full"
+                    value={createYear}
+                    onChange={(event) => setCreateYear(event.target.value)}
+                    placeholder="2026-2027"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="lbl" htmlFor="term_semester">
+                    <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>Semester</span>
+                  </label>
+                  <SelectField
+                    id="term_semester"
+                    className="inp w-full"
+                    value={createSemester}
+                    onChange={(event) => setCreateSemester(event.target.value as Term["semester"])}
+                  >
+                    <option value="first">First Semester</option>
+                    <option value="second">Second Semester</option>
+                  </SelectField>
+                </div>
+                <div className="space-y-1">
+                  <label className="lbl" htmlFor="term_start">
+                    <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>Start date</span>
+                  </label>
+                  <input
+                    id="term_start"
+                    className="inp w-full"
+                    type="date"
+                    value={createStartsOn}
+                    onChange={(event) => setCreateStartsOn(event.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="lbl" htmlFor="term_end">
+                    <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>End date</span>
+                  </label>
+                  <input
+                    id="term_end"
+                    className="inp w-full"
+                    type="date"
+                    min={createStartsOn || undefined}
+                    value={createEndsOn}
+                    onChange={(event) => setCreateEndsOn(event.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] pt-4">
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                  Create draft term
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
       </section>
 
       {selectedTerm ? (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            {[
-              ["Eligible", listing.summary.eligible],
-              ["Validated", listing.summary.validated],
-              ["Not yet validated", listing.summary.notYetValidated],
-              ["Not enrolled", listing.summary.notEnrolled],
-              ["Exempt", listing.summary.exempt],
-              ["Revoked", listing.summary.revoked],
-            ].map(([label, value]) => (
-              <div key={label} className="card p-3">
-                <p className="text-muted text-[10px] font-bold uppercase tracking-wide">{label}</p>
-                <p className="mt-1 text-xl font-extrabold">{value}</p>
-              </div>
-            ))}
-          </div>
+          {/* Student Validation Register Card */}
+          <section className="card overflow-hidden border border-[var(--line)] bg-[var(--elevated)] shadow-sm">
+            <div className="border-b border-[var(--line)] bg-[var(--card)]/60 px-5 py-4">
+              <div className="grid items-end gap-3.5 md:grid-cols-2 xl:grid-cols-[minmax(220px,1.4fr)_minmax(150px,0.8fr)_minmax(150px,0.8fr)_minmax(170px,0.9fr)_auto]">
+                <form className="space-y-1" onSubmit={(event) => { event.preventDefault(); setSearch(searchText.trim()); setPage(1); }}>
+                  <label className="lbl" htmlFor="validation_search">
+                    <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>Search Students</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="validation_search"
+                      className="inp inp-with-action w-full"
+                      value={searchText}
+                      onChange={(event) => setSearchText(event.target.value)}
+                      placeholder="Name, Student ID/LRN, or Control No.…"
+                      aria-label="Search students"
+                    />
+                    {searchText && (
+                      <button
+                        type="button"
+                        className="text-muted absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full transition-colors hover:bg-[var(--line)] hover:text-[var(--ink)]"
+                        aria-label="Clear student search"
+                        onClick={() => { setSearchText(""); setSearch(""); setPage(1); }}
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden />
+                      </button>
+                    )}
+                  </div>
+                </form>
 
-          <section className="card overflow-hidden">
-            <div className="grid gap-3 border-b p-4 md:grid-cols-2 xl:grid-cols-[minmax(220px,1fr)_160px_160px_180px_auto]" style={{ borderColor: "var(--line)" }}>
-              <form className="relative min-w-0" onSubmit={(event) => { event.preventDefault(); setSearch(searchText.trim()); setPage(1); }}>
-                <Search className="field-icon left-3 top-1/2 h-4 w-4 -translate-y-1/2" aria-hidden />
-                <input className="inp inp-icon inp-with-action" value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Search name, LRN, control no." aria-label="Search students" />
-                {searchText && (
+                <div className="space-y-1">
+                  <label className="lbl" htmlFor="validation_filter_grade">
+                    <GraduationCap className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>Grade Level</span>
+                  </label>
+                  <SelectField
+                    id="validation_filter_grade"
+                    className="inp w-full"
+                    aria-label="Filter by grade"
+                    value={grade}
+                    onChange={(event) => { setGrade(event.target.value); setPage(1); }}
+                  >
+                    <option value="">All grades</option>
+                    {GRADE_LEVELS.map((item) => <option key={item} value={item}>{item}</option>)}
+                  </SelectField>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="lbl" htmlFor="validation_filter_strand">
+                    <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>Track / Strand</span>
+                  </label>
+                  <SelectField
+                    id="validation_filter_strand"
+                    className="inp w-full"
+                    aria-label="Filter by strand"
+                    value={strand}
+                    onChange={(event) => { setStrand(event.target.value); setPage(1); }}
+                  >
+                    <option value="">All strands</option>
+                    {TRACK_STRANDS.map((item) => <option key={item} value={item}>{item}</option>)}
+                  </SelectField>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="lbl" htmlFor="validation_filter_status">
+                    <Filter className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>Validation Status</span>
+                  </label>
+                  <SelectField
+                    id="validation_filter_status"
+                    className="inp w-full"
+                    aria-label="Filter by validation status"
+                    value={status}
+                    onChange={(event) => { setStatus(event.target.value); setPage(1); }}
+                  >
+                    {statusFilterOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </SelectField>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1 md:col-span-2 xl:col-span-1">
                   <button
                     type="button"
-                    className="text-muted absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full transition-colors hover:bg-[var(--line)] hover:text-[var(--ink)]"
-                    aria-label="Clear student search"
-                    onClick={() => { setSearchText(""); setSearch(""); setPage(1); }}
+                    className="btn btn-primary min-h-[calc(19.6px+var(--d-inp-y)*2+2px)] px-3.5"
+                    onClick={() => { setSearch(searchText.trim()); setPage(1); }}
+                    aria-label="Search"
+                    title="Search"
                   >
-                    <X className="h-4 w-4" aria-hidden />
+                    <Search className="h-4 w-4" aria-hidden />
                   </button>
-                )}
-              </form>
-              <SelectField className="inp" aria-label="Filter by grade" value={grade} onChange={(event) => { setGrade(event.target.value); setPage(1); }}>
-                <option value="">All grades</option>
-                {GRADE_LEVELS.map((item) => <option key={item} value={item}>{item}</option>)}
-              </SelectField>
-              <SelectField className="inp" aria-label="Filter by strand" value={strand} onChange={(event) => { setStrand(event.target.value); setPage(1); }}>
-                <option value="">All strands</option>
-                {TRACK_STRANDS.map((item) => <option key={item} value={item}>{item}</option>)}
-              </SelectField>
-              <SelectField className="inp" aria-label="Filter by validation status" value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}>
-                {statusFilterOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </SelectField>
-              {(search || searchText || grade || strand || status) && (
-                <button type="button" className="btn btn-ghost btn-sm justify-self-start" onClick={() => { setSearchText(""); setSearch(""); setGrade(""); setStrand(""); setStatus(""); setPage(1); }}>
-                  <X className="h-4 w-4" aria-hidden /> Clear filters
-                </button>
-              )}
+                  {hasFilters && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost min-h-[calc(19.6px+var(--d-inp-y)*2+2px)] px-3.5"
+                      onClick={() => { setSearchText(""); setSearch(""); setGrade(""); setStrand(""); setStatus(""); setPage(1); }}
+                      aria-label="Clear filters"
+                      title="Clear filters"
+                    >
+                      <X className="h-4 w-4" aria-hidden />
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
+
             {selectedTerm.status !== "open" && (
-              <p className="border-b px-4 py-2 text-xs text-muted" style={{ borderColor: "var(--line)" }}>
-                {selectedTerm.status === "closed" ? "This term is read-only." : "Open the draft term before recording validations."}
-              </p>
+              <div className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--field-bg)]/50 px-5 py-2.5 text-xs text-muted">
+                <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>{selectedTerm.status === "closed" ? "This term is read-only." : "Open the draft term before recording validations."}</span>
+              </div>
             )}
+
             {listing.rows.length === 0 ? (
-              <p className="text-muted px-4 py-10 text-center text-sm">
-                {listing.summary.eligible === 0 ? "No active approved, printed, or claimed students are eligible yet." : "No students match these filters."}
-              </p>
+              <div className="px-6 py-16 text-center">
+                <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--field-bg)] text-muted">
+                  <ShieldCheck className="h-7 w-7" aria-hidden />
+                </div>
+                <p className="font-bold text-base text-[var(--ink)]">No student records found</p>
+                <p className="text-muted mx-auto mt-1 max-w-sm text-xs">
+                  {listing.summary.eligible === 0
+                    ? "No active approved, printed, or claimed students are eligible yet."
+                    : "No students match your current filter criteria. Try adjusting or clearing the filters."}
+                </p>
+              </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1050px] text-left text-xs">
-                  <thead className="text-muted bg-[var(--bg)] text-[10px] uppercase tracking-wide">
+                <table className="tbl">
+                  <thead>
                     <tr>
-                      <th className="px-4 py-3">Student</th>
-                      <th className="px-3 py-3">Grade / strand</th>
-                      <th className="px-3 py-3">ID status</th>
-                      <th className="px-3 py-3">Validation</th>
-                      <th className="px-3 py-3">Validated date / by</th>
-                      <th className="px-4 py-3 text-right">Action</th>
+                      <th>Student</th>
+                      <th>Grade / Strand</th>
+                      <th>ID Status</th>
+                      <th>Validation</th>
+                      <th>Validated Date / By</th>
+                      <th className="!text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y" style={{ borderColor: "var(--line)" }}>
+                  <tbody>
                     {listing.rows.map((row) => (
                       <tr key={row.id}>
-                        <td className="px-4 py-3">
-                          <p className="font-bold">{studentName(row)}</p>
-                          <p className="text-muted mt-0.5 font-mono">{row.studentIdNumber} · {row.applicationCode}</p>
+                        <td>
+                          <p className="font-bold text-[var(--ink)]">{studentName(row)}</p>
+                          <p className="text-muted mt-0.5 font-mono text-[11px]">{row.studentIdNumber} · {row.applicationCode}</p>
                         </td>
-                        <td className="px-3 py-3">{row.gradeLevel}{row.trackStrand ? ` · ${row.trackStrand}` : ""}</td>
-                        <td className="px-3 py-3 capitalize">{row.applicationStatus}</td>
-                        <td className="px-3 py-3">
+                        <td className="text-xs">{row.gradeLevel}{row.trackStrand ? ` · ${row.trackStrand}` : ""}</td>
+                        <td className="text-xs capitalize">{row.applicationStatus}</td>
+                        <td>
                           <span className={`badge ${row.validationStatus === "validated" ? "badge-approved" : row.validationStatus === "not_yet_validated" ? "badge-pending" : "badge-neutral"}`}>
                             {STATUS_LABEL[row.validationStatus]}
                           </span>
-                          {row.reason && <p className="text-muted mt-1 max-w-48 truncate" title={row.reason}>{row.reason}</p>}
+                          {row.reason && <p className="text-muted mt-1 max-w-48 truncate text-xs" title={row.reason}>{row.reason}</p>}
                           {row.source === "physical_id_stamp" && (
-                            <p className="mt-1 text-[10px] font-semibold text-[var(--academic-blue)]">
+                            <p className="mt-1 text-[11px] font-semibold text-[var(--academic-blue)]">
                               Historical physical ID stamp/sticker{row.physicalValidatedOn ? ` · original date ${row.physicalValidatedOn}` : " · original date unknown"}
                             </p>
                           )}
                         </td>
-                        <td className="px-3 py-3">
+                        <td className="text-xs">
                           {row.validationStatus === "validated" ? (
                             <>
-                              <p>{dateLabel(row.validatedAt)}</p>
+                              <p className="font-medium text-[var(--ink)]">{dateLabel(row.validatedAt)}</p>
                               <p className="text-muted mt-0.5">{row.validatingAdminName || "Administrator"}</p>
                             </>
-                          ) : "—"}
+                          ) : <span className="text-muted">—</span>}
                         </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="flex flex-wrap justify-end gap-1.5">
+                        <td className="!text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                             <button type="button" className="btn btn-outline btn-sm" disabled={selectedTerm.status !== "open"} onClick={() => openAction(row)}>
-                              <BadgeCheck className="h-4 w-4" aria-hidden /> Update
+                              <BadgeCheck className="h-3.5 w-3.5" aria-hidden /> Update
                             </button>
                             <button
                               type="button"
@@ -510,7 +816,7 @@ export default function ValidationManager({
                               onClick={() => openAction(row, "entry")}
                               title={row.validationStatus !== "not_yet_validated" ? "A record already exists; use the historical correction action if this term is closed." : undefined}
                             >
-                              Historical Validation Entry
+                              Historical Entry
                             </button>
                             {selectedTerm.status === "closed" &&
                               ["not_enrolled", "exempt", "revoked"].includes(row.validationStatus) && (
@@ -530,21 +836,32 @@ export default function ValidationManager({
                 </table>
               </div>
             )}
-            <div className="flex items-center justify-between border-t px-4 py-3 text-xs" style={{ borderColor: "var(--line)" }}>
-              <span className="text-muted">{listing.total ? `Showing ${(page - 1) * listing.pageSize + 1}–${Math.min(page * listing.pageSize, listing.total)} of ${listing.total}` : "No results"}</span>
-              <div className="flex gap-2">
-                <button type="button" className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)} aria-label="Previous page"><ChevronLeft className="h-4 w-4" aria-hidden /></button>
-                <button type="button" className="btn btn-outline btn-sm" disabled={page * listing.pageSize >= listing.total} onClick={() => setPage((value) => value + 1)} aria-label="Next page"><ChevronRight className="h-4 w-4" aria-hidden /></button>
+
+            <div className="flex items-center justify-between border-t border-[var(--line)] bg-[var(--card)]/40 px-5 py-3 text-xs">
+              <span className="text-muted">
+                {listing.total ? `Showing ${(page - 1) * listing.pageSize + 1}–${Math.min(page * listing.pageSize, listing.total)} of ${listing.total}` : "No results"}
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)} aria-label="Previous page">
+                  <ChevronLeft className="h-4 w-4" aria-hidden />
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" disabled={page * listing.pageSize >= listing.total} onClick={() => setPage((value) => value + 1)} aria-label="Next page">
+                  <ChevronRight className="h-4 w-4" aria-hidden />
+                </button>
               </div>
             </div>
           </section>
+
           <p className="text-muted text-xs leading-relaxed">
             Digital records do not update a physical card already printed. Use the school-approved stamp/signature process or an authorized reissue.
           </p>
         </>
       ) : (
-        <section className="card px-4 py-10 text-center">
-          <p className="font-bold">Create an academic term to begin</p>
+        <section className="card border border-[var(--line)] bg-[var(--elevated)] px-6 py-12 text-center shadow-sm">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--field-bg)] text-[var(--academic-blue)]">
+            <CalendarPlus className="h-6 w-6" aria-hidden />
+          </div>
+          <p className="font-bold text-[var(--ink)]">Create an academic term to begin</p>
           <p className="text-muted mt-1 text-sm">New terms start as Draft and never validate students automatically.</p>
         </section>
       )}

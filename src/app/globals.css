@@ -1840,6 +1840,7 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
 }
 .admin-app[data-collapsed="true"] .sb-profile {
   justify-content: center;
+  gap: 0;
   padding: 6px 0;
   border-color: transparent;
   background: transparent;
@@ -1860,6 +1861,7 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
 .admin-app[data-collapsed="true"] .sb-avatar {
   width: 40px;
   height: 40px;
+  min-width: 40px;
   font-size: 15px;
 }
 .sb-online-dot {
@@ -3423,11 +3425,17 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
   z-index: 80;
+}
+.admin-content .modal-backdrop {
+  left: var(--sb-w);
+  transition: left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .modal-panel {
   background: var(--elevated);

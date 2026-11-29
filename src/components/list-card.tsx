@@ -99,13 +99,15 @@ export function FilterForm({
 export function FilterSubmit({
   children,
   className = "btn btn-primary",
+  "aria-label": ariaLabel,
 }: {
   children: ReactNode;
   className?: string;
+  "aria-label"?: string;
 }) {
   const { pending } = useListNav();
   return (
-    <button type="submit" className={className} disabled={pending}>
+    <button type="submit" className={className} disabled={pending} aria-label={ariaLabel}>
       {pending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
       {children}
     </button>
@@ -124,6 +126,7 @@ export function ListLink({
   style?: React.CSSProperties;
   children: ReactNode;
   "aria-label"?: string;
+  title?: string;
 }) {
   const { go } = useListNav();
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {

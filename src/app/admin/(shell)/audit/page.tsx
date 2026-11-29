@@ -171,12 +171,12 @@ export default async function AuditLogsPage({
               }
             />
             <div className="flex flex-wrap items-center gap-2 pt-1 sm:col-span-2 xl:col-span-1">
-              <FilterSubmit>
-                <Search className="h-4 w-4" aria-hidden /> Filter
+              <FilterSubmit className="btn btn-primary min-h-[calc(19.6px+var(--d-inp-y)*2+2px)] px-3.5" aria-label="Search">
+                <Search className="h-4 w-4" aria-hidden />
               </FilterSubmit>
               {hasFilters && (
-                <ListLink href="/admin/audit" className="btn btn-ghost btn-sm gap-1 text-xs">
-                  <X className="h-3.5 w-3.5" aria-hidden /> Clear
+                <ListLink href="/admin/audit" className="btn btn-ghost min-h-[calc(19.6px+var(--d-inp-y)*2+2px)] px-3.5" aria-label="Clear filters">
+                  <X className="h-4 w-4" aria-hidden />
                 </ListLink>
               )}
             </div>
