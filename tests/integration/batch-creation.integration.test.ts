@@ -42,19 +42,26 @@ if (effectiveDbUrl !== testUrl) {
   throw new Error("DATABASE_URL must equal TEST_DATABASE_URL before any @/db-dependent module is imported.");
 }
 
-let parsedUrl;
-try {
-  parsedUrl = new URL(testUrl);
-} catch {
-  throw new Error("TEST_DATABASE_URL is malformed and could not be parsed as a URL.");
-}
+const parsedUrl = new URL(testUrl);
 
 if (parsedUrl.protocol !== "mysql:") {
   throw new Error(`TEST_DATABASE_URL must use the mysql: protocol (got ${parsedUrl.protocol}).`);
 }
 
-const dbHost = parsedUrl.hostname.toLowerCase();
-if (dbHost !== "localhost" && dbHost !== "127.0.0.1" && dbHost !== "::1") {
+// Normalize the hostname before comparison: the WHATWG URL parser returns an
+// IPv6 loopback literal in bracketed form ([::1]). Strip the brackets so ::1
+// is accepted as loopback, matching what mysql2 expects.
+function normalizeHost(hostname: string): string {
+  const h = String(hostname).toLowerCase();
+  if (h.startsWith("[") && h.endsWith("]")) {
+    return h.slice(1, -1);
+  }
+  return h;
+}
+
+const dbHost = normalizeHost(parsedUrl.hostname);
+const ALLOWED_HOSTS = ["localhost", "127.0.0.1", "::1"];
+if (!ALLOWED_HOSTS.includes(dbHost)) {
   throw new Error(`Refusing to use non-localhost database host: ${dbHost}`);
 }
 
@@ -114,6 +121,45 @@ async function countAuditBatchCreated(): Promise<number> {
     .from(auditLogs)
     .where(eq(auditLogs.action, "batch.created"));
   return rows.length;
+}
+
+// Extract the underlying MySQL error from a rejection, unwrapping any
+// transaction / driver wrapper or nested `cause` so the injected trigger can
+// be identified precisely rather than accepting an arbitrary rejection.
+function extractMysqlError(err: unknown): {
+  code?: string;
+  errno?: number;
+  sqlState?: string;
+  message?: string;
+  sqlMessage?: string;
+} {
+  const candidates: unknown[] = [err];
+  const seen = new Set<unknown>();
+  let mysqlLike:
+    | { code?: string; errno?: number; sqlState?: string; message?: string; sqlMessage?: string }
+    | null = null;
+  let fallback:
+    | { code?: string; errno?: number; sqlState?: string; message?: string; sqlMessage?: string }
+    | null = null;
+  let i = 0;
+  while (i < candidates.length) {
+    const cur = candidates[i++];
+    if (cur === null || cur === undefined || seen.has(cur)) continue;
+    seen.add(cur);
+    const c = cur as {
+      code?: string;
+      errno?: number;
+      sqlState?: string;
+      message?: string;
+      sqlMessage?: string;
+      cause?: unknown;
+    };
+    const hasMysqlMarker = Boolean(c.code || c.errno !== undefined || c.sqlState);
+    if (hasMysqlMarker && !mysqlLike) mysqlLike = c;
+    else if (!fallback && (c.message || c.sqlMessage)) fallback = c;
+    if (c.cause) candidates.push(c.cause);
+  }
+  return mysqlLike ?? fallback ?? {};
 }
 
 async function computeExpectedRevision(
@@ -456,42 +502,40 @@ test("B: stale validation status -> 409 preview_stale, no batch, no items, no au
   const beforeItems = await countRows(printBatchItems);
   const beforeAudit = await countAuditBatchCreated();
 
-  // Change app1's validation status after preview revision was computed
-  await db
-    .update(studentTermValidations)
-    .set({ status: "revoked", validatedAt: null, validatedByAdminId: null, reason: "Revoked after preview." })
-    .where(
-      and(
-        eq(studentTermValidations.studentApplicationId, app1Id),
-        eq(studentTermValidations.academicTermId, firstSemester2627Id),
-      ),
+  try {
+    // Change app1's validation status after preview revision was computed.
+    await db
+      .update(studentTermValidations)
+      .set({ status: "revoked", validatedAt: null, validatedByAdminId: null, reason: "Revoked after preview." })
+      .where(
+        and(
+          eq(studentTermValidations.studentApplicationId, app1Id),
+          eq(studentTermValidations.academicTermId, firstSemester2627Id),
+        ),
+      );
+
+    const result = await createBatch(
+      [app1Id, app2Id],
+      profiles,
+      revisions, // app1's revision is now stale
+      templateVersion,
+      adminId,
+      "127.0.0.1",
     );
 
-  const result = await createBatch(
-    [app1Id, app2Id],
-    profiles,
-    revisions, // app1's revision is now stale
-    templateVersion,
-    adminId,
-    "127.0.0.1",
-  );
+    assert.ok("error" in result, "Expected error result");
+    assert.equal(result.code, "preview_stale");
+    assert.ok(result.staleApplicationCodes && result.staleApplicationCodes.includes(app1Code));
 
-  assert.ok("error" in result, "Expected error result");
-  assert.equal(result.code, "preview_stale");
-  assert.ok(result.staleApplicationCodes && result.staleApplicationCodes.includes(app1Code));
+    const afterBatches = await countRows(printBatches);
+    const afterItems = await countRows(printBatchItems);
+    const afterAudit = await countAuditBatchCreated();
 
-  const afterBatches = await countRows(printBatches);
-  const afterItems = await countRows(printBatchItems);
-  const afterAudit = await countAuditBatchCreated();
-
-  assert.equal(afterBatches, beforeBatches, "No batch row should be inserted");
-  assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
-  assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
-
-  // Restore the validation change even if assertions fail
-  try {
-    // (assertions above already ran)
+    assert.equal(afterBatches, beforeBatches, "No batch row should be inserted");
+    assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
+    assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
   } finally {
+    // Restore the validation change even if an assertion or database operation fails.
     await db
       .update(studentTermValidations)
       .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
@@ -507,34 +551,41 @@ test("B: stale validation status -> 409 preview_stale, no batch, no items, no au
 test("B: stale address change -> 409 preview_stale, no batch", async () => {
   const beforeBatches = await countRows(printBatches);
 
-  // Change app1's address after preview revision was computed
-  await db
-    .update(studentApplications)
-    .set({ address: "999 Changed St, Manila" })
+  // Capture the exact original address from the database so restoration does
+  // not depend on a hardcoded value.
+  const [app1Before] = await db
+    .select({ address: studentApplications.address })
+    .from(studentApplications)
     .where(eq(studentApplications.id, app1Id));
+  const originalAddress = app1Before!.address;
 
-  const result = await createBatch(
-    [app1Id],
-    profiles,
-    revisions,
-    templateVersion,
-    adminId,
-    "127.0.0.1",
-  );
-
-  assert.ok("error" in result);
-  assert.equal(result.code, "preview_stale");
-  assert.ok(result.staleApplicationCodes && result.staleApplicationCodes.includes(app1Code));
-
-  const afterBatches = await countRows(printBatches);
-  assert.equal(afterBatches, beforeBatches);
-
-  // Restore the address even if assertions fail
   try {
-  } finally {
+    // Change app1's address after preview revision was computed.
     await db
       .update(studentApplications)
-      .set({ address: "123 Test St, Manila" })
+      .set({ address: "999 Changed St, Manila" })
+      .where(eq(studentApplications.id, app1Id));
+
+    const result = await createBatch(
+      [app1Id],
+      profiles,
+      revisions,
+      templateVersion,
+      adminId,
+      "127.0.0.1",
+    );
+
+    assert.ok("error" in result);
+    assert.equal(result.code, "preview_stale");
+    assert.ok(result.staleApplicationCodes && result.staleApplicationCodes.includes(app1Code));
+
+    const afterBatches = await countRows(printBatches);
+    assert.equal(afterBatches, beforeBatches);
+  } finally {
+    // Restore the exact original address even if an assertion or database operation fails.
+    await db
+      .update(studentApplications)
+      .set({ address: originalAddress })
       .where(eq(studentApplications.id, app1Id));
   }
 });
@@ -548,33 +599,37 @@ test("C: template version mismatch -> 409 template_version_mismatch, no batch", 
   const beforeItems = await countRows(printBatchItems);
   const beforeAudit = await countAuditBatchCreated();
 
-  // Bump the template version after preview revisions were computed
-  await db.update(idTemplateConfig).set({ version: 2 });
+  // Capture the original template version so restoration does not depend on a
+  // hardcoded value.
+  const [templateRowBefore] = await db.select().from(idTemplateConfig).limit(1);
+  const originalTemplateVersion = templateRowBefore!.version;
 
-  const result = await createBatch(
-    [app1Id, app2Id],
-    profiles,
-    revisions,
-    1, // expected version is stale
-    adminId,
-    "127.0.0.1",
-  );
-
-  assert.ok("error" in result, "Expected error result");
-  assert.equal(result.code, "template_version_mismatch");
-
-  const afterBatches = await countRows(printBatches);
-  const afterItems = await countRows(printBatchItems);
-  const afterAudit = await countAuditBatchCreated();
-
-  assert.equal(afterBatches, beforeBatches, "No batch row should be inserted");
-  assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
-  assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
-
-  // Restore template version even if assertions fail
   try {
+    // Bump the template version after preview revisions were computed.
+    await db.update(idTemplateConfig).set({ version: 2 });
+
+    const result = await createBatch(
+      [app1Id, app2Id],
+      profiles,
+      revisions,
+      1, // expected version is stale
+      adminId,
+      "127.0.0.1",
+    );
+
+    assert.ok("error" in result, "Expected error result");
+    assert.equal(result.code, "template_version_mismatch");
+
+    const afterBatches = await countRows(printBatches);
+    const afterItems = await countRows(printBatchItems);
+    const afterAudit = await countAuditBatchCreated();
+
+    assert.equal(afterBatches, beforeBatches, "No batch row should be inserted");
+    assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
+    assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
   } finally {
-    await db.update(idTemplateConfig).set({ version: 1 });
+    // Restore the original template version even if an assertion or database operation fails.
+    await db.update(idTemplateConfig).set({ version: originalTemplateVersion });
   }
 });
 
@@ -727,37 +782,50 @@ test("E: application with no validations -> batch creation succeeds, empty valid
   const beforeBatches = await countRows(printBatches);
   const beforeAudit = await countAuditBatchCreated();
 
-  const result = await createBatch(
-    [noValApp.id],
-    new Map([[noValApp.id, profile]]),
-    new Map([[noValApp.id, revision]]),
-    templateVersion,
-    adminId,
-    "127.0.0.1",
-  );
+  let noValBatchId: number | null = null;
 
-  assert.ok("batchId" in result, "Expected success result");
+  try {
+    const result = await createBatch(
+      [noValApp.id],
+      new Map([[noValApp.id, profile]]),
+      new Map([[noValApp.id, revision]]),
+      templateVersion,
+      adminId,
+      "127.0.0.1",
+    );
 
-  const item = await db
-    .select()
-    .from(printBatchItems)
-    .where(eq(printBatchItems.applicationId, noValApp.id));
-  assert.equal(item.length, 1);
+    assert.ok("batchId" in result, "Expected success result");
+    noValBatchId = result.batchId ?? null;
 
-  const rawSnapshot = item[0].cardSnapshot as any;
-  const snapshot = typeof rawSnapshot === "string" ? JSON.parse(rawSnapshot) : rawSnapshot;
-  assert.equal(snapshot.validations.length, 0, "Validations array should be empty");
-  assert.equal(snapshot.cardData.controlNo, "SJAA-26-NOVAL01");
+    const item = await db
+      .select()
+      .from(printBatchItems)
+      .where(eq(printBatchItems.applicationId, noValApp.id));
+    assert.equal(item.length, 1);
 
-  const afterBatches = await countRows(printBatches);
-  const afterAudit = await countAuditBatchCreated();
-  assert.equal(afterBatches, beforeBatches + 1);
-  assert.equal(afterAudit, beforeAudit + 1);
+    const rawSnapshot = item[0].cardSnapshot as any;
+    const snapshot = typeof rawSnapshot === "string" ? JSON.parse(rawSnapshot) : rawSnapshot;
+    assert.equal(snapshot.validations.length, 0, "Validations array should be empty");
+    assert.equal(snapshot.cardData.controlNo, "SJAA-26-NOVAL01");
 
-  // Cleanup
-  await db.delete(printBatchItems).where(eq(printBatchItems.applicationId, noValApp.id));
-  await db.delete(printBatches).where(eq(printBatches.createdByAdminId, adminId));
-  await db.delete(studentApplications).where(eq(studentApplications.id, noValApp.id));
+    const afterBatches = await countRows(printBatches);
+    const afterAudit = await countAuditBatchCreated();
+    assert.equal(afterBatches, beforeBatches + 1);
+    assert.equal(afterAudit, beforeAudit + 1);
+  } finally {
+    // Targeted cleanup: only the batch created by this test, its items, its
+    // audit entry, and the no-validation application. Never delete batches
+    // belonging to other tests.
+    if (noValBatchId !== null) {
+      await db.delete(printBatchItems).where(eq(printBatchItems.batchId, noValBatchId));
+      await db.delete(printBatches).where(eq(printBatches.id, noValBatchId));
+      await db
+        .delete(auditLogs)
+        .where(and(eq(auditLogs.action, "batch.created"), eq(auditLogs.entityId, String(noValBatchId))));
+    }
+    await db.delete(studentTermValidations).where(eq(studentTermValidations.studentApplicationId, noValApp.id));
+    await db.delete(studentApplications).where(eq(studentApplications.id, noValApp.id));
+  }
 });
 
 /* ========================================================================
@@ -814,9 +882,8 @@ test("F: deleted/missing application -> 409 records_missing, no batch", async ()
 
 test("G: stale revision leaves no partial batch or audit", async () => {
   try {
-    // Clean up any batch items from prior tests for these apps
+    // Clean up any batch items from prior tests for these apps (targeted only).
     await db.delete(printBatchItems).where(inArray(printBatchItems.applicationId, [app1Id, app2Id]));
-    await db.delete(printBatches).where(eq(printBatches.createdByAdminId, adminId));
 
     // Make app2's revision stale by changing a validation
     await db
@@ -901,93 +968,148 @@ test("I: batch-item insert failure rolls back the batch row and audit entry", as
   );
   assert.ok(dbName.endsWith("_test"), "rollback test requires a test database");
 
-  // Create a dedicated approved application with a current preview revision.
-  const [rollApp] = await db
-    .insert(studentApplications)
-    .values({
-      applicationCode: "SJAA-26-ROLL01",
-      studentIdNumber: "20260010",
-      firstName: "Roll",
-      middleName: null,
-      lastName: "Back",
-      suffix: null,
-      gradeLevel: "Grade 10",
-      trackStrand: null,
-      emergencyContactName: "Parent Roll",
-      emergencyContactPhone: "0917000010",
-      address: "1 Rollback St, Manila",
-      studentSignatureDataUrl: null,
-      photoStorageKey: null,
-      status: "approved",
-      approvedAt: new Date("2026-09-01T08:00:00.000Z"),
-    })
-    .$returningId();
-
-  await db.insert(studentTermValidations).values({
-    studentApplicationId: rollApp.id,
-    academicTermId: firstSemester2627Id,
-    status: "validated",
-    gradeLevelAtValidation: "Grade 9",
-    trackStrandAtValidation: null,
-    validatedAt: new Date("2026-01-15T08:00:00.000Z"),
-    validatedByAdminId: adminId,
-    source: "digital",
-    physicalValidatedOn: null,
-  });
-
-  const rollProfile = makeProfile("Grade 10", null);
-  const rollRevision = await computeExpectedRevision(rollApp.id, rollProfile);
-
-  const applicationId = Number(rollApp.id);
-
-  const before = {
-    batches: await countRows(printBatches),
-    items: await countRows(printBatchItems),
-    audit: await countAuditBatchCreated(),
-  };
-
-  // Temporary trigger: rejects the batch-item insert for this application only.
-  await pool.query(
-    `CREATE TRIGGER \`${ROLLBACK_TRIGGER_NAME}\` BEFORE INSERT ON print_batch_items FOR EACH ROW
-     BEGIN
-       IF NEW.application_id = ${applicationId} THEN
-         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected test rollback failure';
-       END IF;
-     END`,
-  );
+  let rollAppId: number | null = null;
+  let originalError: unknown = null;
 
   try {
-    // The real production createBatch() must fail on the batch-item insert.
-    await assert.rejects(
-      createBatch(
+    // Create a dedicated approved application with a current preview revision.
+    const [rollApp] = await db
+      .insert(studentApplications)
+      .values({
+        applicationCode: "SJAA-26-ROLL01",
+        studentIdNumber: "20260010",
+        firstName: "Roll",
+        middleName: null,
+        lastName: "Back",
+        suffix: null,
+        gradeLevel: "Grade 10",
+        trackStrand: null,
+        emergencyContactName: "Parent Roll",
+        emergencyContactPhone: "0917000010",
+        address: "1 Rollback St, Manila",
+        studentSignatureDataUrl: null,
+        photoStorageKey: null,
+        status: "approved",
+        approvedAt: new Date("2026-09-01T08:00:00.000Z"),
+      })
+      .$returningId();
+    rollAppId = rollApp.id;
+
+    await db.insert(studentTermValidations).values({
+      studentApplicationId: rollApp.id,
+      academicTermId: firstSemester2627Id,
+      status: "validated",
+      gradeLevelAtValidation: "Grade 9",
+      trackStrandAtValidation: null,
+      validatedAt: new Date("2026-01-15T08:00:00.000Z"),
+      validatedByAdminId: adminId,
+      source: "digital",
+      physicalValidatedOn: null,
+    });
+
+    const rollProfile = makeProfile("Grade 10", null);
+    const rollRevision = await computeExpectedRevision(rollApp.id, rollProfile);
+
+    const applicationId = Number(rollApp.id);
+
+    const before = {
+      batches: await countRows(printBatches),
+      items: await countRows(printBatchItems),
+      audit: await countAuditBatchCreated(),
+    };
+
+    // Remove any trigger left behind by an interrupted previous run, then
+    // install the injected trigger only against the validated local _test DB.
+    await pool.query(`DROP TRIGGER IF EXISTS \`${ROLLBACK_TRIGGER_NAME}\``);
+
+    await pool.query(
+      `CREATE TRIGGER \`${ROLLBACK_TRIGGER_NAME}\` BEFORE INSERT ON print_batch_items FOR EACH ROW
+       BEGIN
+         IF NEW.application_id = ${applicationId} THEN
+           SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected test rollback failure';
+         END IF;
+       END`,
+    );
+
+    // Confirm the actual injected trigger failure, not an arbitrary rejection.
+    let caughtError: unknown = null;
+    try {
+      await createBatch(
         [rollApp.id],
         new Map([[rollApp.id, rollProfile]]),
         new Map([[rollApp.id, rollRevision]]),
         templateVersion,
         adminId,
         "127.0.0.1",
-      ),
-    );
+      );
+      throw new Error("createBatch did not reject despite injected trigger failure");
+    } catch (err) {
+      caughtError = err;
+      const mysqlErr = extractMysqlError(err);
+      assert.ok(
+        mysqlErr.code === "ER_SIGNAL_EXCEPTION" || mysqlErr.sqlState === "45000",
+        `Expected MySQL trigger signal (ER_SIGNAL_EXCEPTION/45000), got: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      assert.ok(
+        mysqlErr.message === "injected test rollback failure" ||
+          mysqlErr.sqlMessage === "injected test rollback failure",
+        `Expected injected trigger message, got: ${mysqlErr.message ?? mysqlErr.sqlMessage}`,
+      );
+    }
+    assert.ok(caughtError !== null, "Expected createBatch to reject due to the injected trigger");
+
+    // Confirm the transaction was rolled back: nothing written by createBatch
+    // (batch row, items, or audit) survives.
+    const after = {
+      batches: await countRows(printBatches),
+      items: await countRows(printBatchItems),
+      audit: await countAuditBatchCreated(),
+    };
+
+    assert.equal(after.batches, before.batches, "print_batches insert should have been rolled back");
+    assert.equal(after.items, before.items, "No batch items should remain");
+    assert.equal(after.audit, before.audit, "No batch.created audit entry should remain");
+  } catch (err) {
+    originalError = err;
+    throw err;
   } finally {
-    // Always drop the trigger so it cannot affect other operations.
-    await pool.query(`DROP TRIGGER IF EXISTS \`${ROLLBACK_TRIGGER_NAME}\``);
+    // Drop the trigger in finally, including after an assertion or database failure.
+    let cleanupError: unknown = null;
+    try {
+      await pool.query(`DROP TRIGGER IF EXISTS \`${ROLLBACK_TRIGGER_NAME}\``);
+    } catch (err) {
+      cleanupError = err;
+    }
+
+    // Clean up the dedicated rollback-test application and its validation records.
+    if (rollAppId !== null) {
+      try {
+        await db.delete(studentTermValidations).where(eq(studentTermValidations.studentApplicationId, rollAppId));
+        await db.delete(studentApplications).where(eq(studentApplications.id, rollAppId));
+      } catch (err) {
+        if (cleanupError === null) {
+          cleanupError = err;
+        } else {
+          cleanupError = new Error(
+            `Cleanup failed: ${(cleanupError as Error)?.message}; also: ${(err as Error)?.message}`,
+          );
+        }
+      }
+    }
+
+    // Ensure a cleanup failure does not silently conceal the original test failure.
+    if (originalError !== null) {
+      if (cleanupError !== null) {
+        throw new Error(
+          `Original test failure: ${(originalError as Error)?.message}; cleanup also failed: ${(cleanupError as Error)?.message}`,
+        );
+      }
+      throw originalError;
+    }
+    if (cleanupError !== null) {
+      throw cleanupError;
+    }
   }
-
-  // Confirm the transaction was rolled back: nothing written by createBatch
-  // (batch row, items, or audit) survives.
-  const after = {
-    batches: await countRows(printBatches),
-    items: await countRows(printBatchItems),
-    audit: await countAuditBatchCreated(),
-  };
-
-  assert.equal(after.batches, before.batches, "print_batches insert should have been rolled back");
-  assert.equal(after.items, before.items, "No batch items should remain");
-  assert.equal(after.audit, before.audit, "No batch.created audit entry should remain");
-
-  // Clean up the dedicated fixture application.
-  await db.delete(studentTermValidations).where(eq(studentTermValidations.studentApplicationId, rollApp.id));
-  await db.delete(studentApplications).where(eq(studentApplications.id, rollApp.id));
 });
 
 /* ========================================================================

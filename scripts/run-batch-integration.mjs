@@ -4,15 +4,12 @@
 // any module importing @/db is evaluated, by spawning the suite as a child
 // process with DATABASE_URL and TEST_DATABASE_URL already set in its environment.
 //
-// Safety rules:
-//  - Reads ONLY TEST_DATABASE_URL (never falls back to DATABASE_URL).
-//  - mysql: protocol only, loopback host only, database name must end in _test.
-//  - Never logs credentials or complete connection strings.
-//  - Propagates all non-zero exit codes.
+// Safety is delegated to the shared validator (scripts/validate-test-url.mjs).
 
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateTestDatabaseUrl } from "./validate-test-url.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tsxCli = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
@@ -20,51 +17,11 @@ const createTestDb = path.join(root, "scripts", "create-test-db.mjs");
 const integrationTest = path.join(root, "tests", "integration", "batch-creation.integration.test.ts");
 const integrationTsconfig = path.join(root, "tsconfig.integration.json");
 
-const ALLOWED_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 const TEST_DB_SUFFIX = "_test";
 
 function fail(message) {
   console.error(message);
   process.exit(1);
-}
-
-function validateTestDatabaseUrl(raw) {
-  if (!raw || typeof raw !== "string") {
-    fail("TEST_DATABASE_URL is required. Set it to a local MySQL test database (name must end in '_test').");
-  }
-
-  let parsed;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    fail("TEST_DATABASE_URL is malformed and could not be parsed as a URL.");
-  }
-
-  if (parsed.protocol !== "mysql:") {
-    fail(`TEST_DATABASE_URL must use the mysql: protocol (got ${parsed.protocol}).`);
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  if (!ALLOWED_HOSTS.has(host)) {
-    fail(`Remote MySQL hosts are not permitted for test setup (host: ${host}).`);
-  }
-
-  const pathname = parsed.pathname || "";
-  const dbName = decodeURIComponent(pathname.slice(1));
-  if (!dbName) {
-    fail("TEST_DATABASE_URL must name a database.");
-  }
-  if (!dbName.endsWith(TEST_DB_SUFFIX)) {
-    fail(`Test database name must end with '${TEST_DB_SUFFIX}' (got ${dbName}).`);
-  }
-  if (!/^[A-Za-z0-9_]+$/.test(dbName)) {
-    fail(`Test database name contains unsafe characters: ${dbName}`);
-  }
-
-  // Safe diagnostic output only: host and database name, no credentials.
-  console.log(`Validated test database target: ${dbName} on ${host}`);
-
-  return { parsed, dbName, url: raw };
 }
 
 function spawnTsx(script, env, tsconfig) {
