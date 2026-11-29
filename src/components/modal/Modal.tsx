@@ -1,7 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import { type ReactNode, useEffect, useRef, useCallback, useId } from "react";
+import { type ReactNode, useEffect, useRef, useCallback, useId, useLayoutEffect } from "react";
 import { X } from "lucide-react";
 
 export interface ModalProps {
@@ -57,21 +57,58 @@ function trapFocus(container: HTMLElement, event: KeyboardEvent) {
   }
 }
 
-function lockScroll() {
-  const scrollY = window.scrollY;
-  document.body.style.position = "fixed";
-  document.body.style.top = `-${scrollY}px`;
-  document.body.style.width = "100%";
-  document.body.style.overflow = "hidden";
-  return scrollY;
+interface ScrollLockState {
+  scrollY: number;
+  originalStyles: {
+    position: string;
+    top: string;
+    width: string;
+    overflow: string;
+    paddingRight: string;
+  };
 }
 
-function unlockScroll(scrollY: number) {
-  document.body.style.position = "";
-  document.body.style.top = "";
-  document.body.style.width = "";
-  document.body.style.overflow = "";
-  window.scrollTo(0, scrollY);
+const scrollLockStack: ScrollLockState[] = [];
+let scrollLockCount = 0;
+
+function acquireScrollLock(): number {
+  if (scrollLockCount === 0) {
+    const scrollY = window.scrollY;
+    const originalStyles = {
+      position: document.body.style.position,
+      top: document.body.style.top,
+      width: document.body.style.width,
+      overflow: document.body.style.overflow,
+      paddingRight: document.body.style.paddingRight,
+    };
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.width = "100%";
+    document.body.style.overflow = "hidden";
+    if (scrollbarWidth > 0) {
+      document.body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+    scrollLockStack.push({ scrollY, originalStyles });
+  }
+  scrollLockCount++;
+  return scrollLockCount - 1;
+}
+
+function releaseScrollLock(index: number) {
+  if (index < 0 || index >= scrollLockStack.length) return;
+  scrollLockCount--;
+  if (scrollLockCount === 0) {
+    const state = scrollLockStack.pop();
+    if (state) {
+      document.body.style.position = state.originalStyles.position;
+      document.body.style.top = state.originalStyles.top;
+      document.body.style.width = state.originalStyles.width;
+      document.body.style.overflow = state.originalStyles.overflow;
+      document.body.style.paddingRight = state.originalStyles.paddingRight;
+      window.scrollTo(0, state.scrollY);
+    }
+  }
 }
 
 const SIZE_CLASSES: Record<string, string> = {
@@ -81,6 +118,17 @@ const SIZE_CLASSES: Record<string, string> = {
   xl: "max-w-xl",
   full: "max-w-[90vw]",
 };
+
+interface ModalStackEntry {
+  id: number;
+  closeOnEscape: boolean;
+  preventCloseWhileBusy: boolean;
+  handleClose: () => void;
+  panelRef: React.RefObject<HTMLDivElement | null>;
+}
+
+const modalStack: ModalStackEntry[] = [];
+let modalIdCounter = 0;
 
 export function Modal({
   isOpen,
@@ -99,21 +147,46 @@ export function Modal({
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousActiveElement = useRef<HTMLElement | null>(null);
-  const scrollYRef = useRef<number>(0);
-  const isClosingRef = useRef(false);
+  const scrollLockIndexRef = useRef<number>(-1);
+  const modalIdRef = useRef<number>(-1);
   const generatedTitleId = useId();
 
-  const handleClose = useCallback(() => {
-    if (preventCloseWhileBusy) return;
-    isClosingRef.current = true;
-    onClose();
-  }, [onClose, preventCloseWhileBusy]);
+  const onCloseRef = useRef(onClose);
+  const closeOnEscapeRef = useRef(closeOnEscape);
+  const preventCloseWhileBusyRef = useRef(preventCloseWhileBusy);
+  const closeOnBackdropClickRef = useRef(closeOnBackdropClick);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+    closeOnEscapeRef.current = closeOnEscape;
+    preventCloseWhileBusyRef.current = preventCloseWhileBusy;
+    closeOnBackdropClickRef.current = closeOnBackdropClick;
+  }, [onClose, closeOnEscape, preventCloseWhileBusy, closeOnBackdropClick]);
+
+  const handleClose = useCallback(() => {
+    if (preventCloseWhileBusyRef.current) return;
+    onCloseRef.current();
+  }, []);
+
+  const isTopmostModal = useCallback(() => {
+    return modalStack.length > 0 && modalStack[modalStack.length - 1].id === modalIdRef.current;
+  }, []);
+
+  useLayoutEffect(() => {
     if (!isOpen) return;
 
+    modalIdRef.current = ++modalIdCounter;
+    const entry: ModalStackEntry = {
+      id: modalIdRef.current,
+      closeOnEscape: closeOnEscapeRef.current,
+      preventCloseWhileBusy: preventCloseWhileBusyRef.current,
+      handleClose,
+      panelRef,
+    };
+    modalStack.push(entry);
+
     previousActiveElement.current = document.activeElement as HTMLElement;
-    scrollYRef.current = lockScroll();
+    scrollLockIndexRef.current = acquireScrollLock();
 
     const panel = panelRef.current;
     if (panel) {
@@ -125,11 +198,34 @@ export function Modal({
       }
     }
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && closeOnEscape) {
-        if (preventCloseWhileBusy) return;
-        handleClose();
+    return () => {
+      const idx = modalStack.findIndex((e) => e.id === modalIdRef.current);
+      if (idx !== -1) {
+        modalStack.splice(idx, 1);
       }
+      releaseScrollLock(scrollLockIndexRef.current);
+      scrollLockIndexRef.current = -1;
+
+      if (previousActiveElement.current && previousActiveElement.current.isConnected) {
+        previousActiveElement.current.focus();
+      }
+      previousActiveElement.current = null;
+      modalIdRef.current = -1;
+    };
+  }, [isOpen, handleClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isTopmostModal()) return;
+
+      if (event.key === "Escape" && closeOnEscapeRef.current) {
+        if (preventCloseWhileBusyRef.current) return;
+        handleClose();
+        return;
+      }
+
       if (panelRef.current) {
         trapFocus(panelRef.current, event);
       }
@@ -138,35 +234,22 @@ export function Modal({
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      const wasClosing = isClosingRef.current;
-      isClosingRef.current = false;
-      if (!wasClosing) {
-        unlockScroll(scrollYRef.current);
-      }
-      if (previousActiveElement.current) {
-        previousActiveElement.current.focus();
-      }
     };
-  }, [isOpen, closeOnEscape, preventCloseWhileBusy, handleClose]);
+  }, [isOpen, isTopmostModal, handleClose]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleBackdropClick = (event: Event) => {
-      if (!closeOnBackdropClick) return;
+  const handleBackdropClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!closeOnBackdropClickRef.current) return;
       if (event.target === event.currentTarget) {
         handleClose();
       }
-    };
-    const backdrop = document.querySelector(".sjaa-modal-backdrop");
-    if (backdrop) {
-      backdrop.addEventListener("click", handleBackdropClick);
-    }
-    return () => {
-      if (backdrop) {
-        backdrop.removeEventListener("click", handleBackdropClick);
-      }
-    };
-  }, [isOpen, closeOnBackdropClick, handleClose]);
+    },
+    [handleClose]
+  );
+
+  const handlePanelClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+  }, []);
 
   if (!isOpen) return null;
 
@@ -180,13 +263,13 @@ export function Modal({
       aria-modal="true"
       aria-labelledby={panelId}
       aria-describedby={describedBy.trim() || undefined}
-      onClick={closeOnBackdropClick ? handleClose : undefined}
+      onClick={closeOnBackdropClick ? handleBackdropClick : undefined}
     >
       <div
         ref={panelRef}
         className={`sjaa-modal-panel ${SIZE_CLASSES[size]} ${panelClassName}`}
         tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
+        onClick={handlePanelClick}
       >
         <div className="flex items-start justify-between gap-3 border-b px-5 py-3" style={{ borderColor: "var(--line)" }}>
           <h2 id={panelId} className="text-base font-bold text-[var(--ink)]">
