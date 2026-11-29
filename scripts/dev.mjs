@@ -10,11 +10,24 @@ const nextBin = path.join(root, "node_modules", "next", "dist", "bin", "next");
 
 // Bring the database schema up to date before the app starts, so nobody has to
 // run migration commands by hand after syncing the latest version.
+// A failed or incomplete schema must never serve traffic, so startup aborts
+// before the dev server and share tunnel are launched.
 console.log("[db] Checking database updates...");
+let migrationsOk;
 try {
-  runMigrations();
+  migrationsOk = runMigrations();
 } catch (error) {
-  console.warn("[db] Could not check database updates:", error instanceof Error ? error.message : error);
+  console.error(
+    "[db] Could not check database updates:",
+    error instanceof Error ? error.message : error,
+  );
+  migrationsOk = false;
+}
+if (!migrationsOk) {
+  console.error(
+    "[db] Database migrations did not complete; the development server will not start.",
+  );
+  process.exit(1);
 }
 
 // Open the admin sign-in page in the default browser once the server is up,
