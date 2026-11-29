@@ -26,6 +26,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import SelectField from "@/components/select-field";
+import { Modal } from "@/components/modal";
 import { readJsonResponse } from "@/lib/client-response";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 
@@ -867,19 +868,21 @@ export default function ValidationManager({
       )}
 
       {activeRow && selectedTerm && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="validation-action-title">
-          <form className="modal-panel space-y-4 p-5" onSubmit={saveAction}>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 id="validation-action-title" className="text-base font-bold">
-                  {historicalCorrection
-                    ? "Correct closed-term historical record"
-                    : historicalEntry ? "Historical Validation Entry" : "Update semester record"}
-                </h2>
-                <p className="text-muted mt-1 text-xs">{studentName(activeRow)} · {activeRow.studentIdNumber}</p>
-                <p className="mt-1 text-xs font-semibold">{selectedTerm.schoolYear} · {SEMESTER_LABEL[selectedTerm.semester]}</p>
-              </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveRow(null)} aria-label="Close"><X className="h-4 w-4" aria-hidden /></button>
+        <Modal
+          isOpen={!!activeRow}
+          onClose={() => setActiveRow(null)}
+          title={
+            historicalCorrection
+              ? "Correct closed-term historical record"
+              : historicalEntry ? "Historical Validation Entry" : "Update semester record"
+          }
+          size="lg"
+          preventCloseWhileBusy={busy}
+        >
+          <form onSubmit={saveAction} className="space-y-4">
+            <div className="space-y-1">
+              <p className="text-muted text-xs">{studentName(activeRow)} · {activeRow.studentIdNumber}</p>
+              <p className="text-xs font-semibold">{selectedTerm.schoolYear} · {SEMESTER_LABEL[selectedTerm.semester]}</p>
             </div>
             {historicalEntry && (
               <p className="rounded-md border px-3 py-2 text-xs leading-relaxed" style={{ borderColor: "var(--line)" }}>
@@ -893,16 +896,18 @@ export default function ValidationManager({
                 <p>The correction reason and full previous state will be retained in the audit history. The term will remain closed.</p>
               </div>
             )}
-            {!historicalAction && <div>
-              <label className="lbl" htmlFor="validation_action">Action</label>
-              <SelectField id="validation_action" className="inp" value={action} onChange={(event) => setAction(event.target.value)}>
-                {activeRow.validationStatus !== "validated" && <option value="validated">Validated (official enrollment confirmed)</option>}
-                <option value="not_enrolled">Not enrolled</option>
-                <option value="exempt">Exempt</option>
-                {activeRow.validationStatus === "validated" && <option value="revoked">Revoke validation</option>}
-                {activeRow.validationStatus !== "not_yet_validated" && <option value="correct">Correct grade/strand snapshot</option>}
-              </SelectField>
-            </div>}
+            {!historicalAction && (
+              <div>
+                <label className="lbl" htmlFor="validation_action">Action</label>
+                <SelectField id="validation_action" className="inp" value={action} onChange={(event) => setAction(event.target.value)}>
+                  {activeRow.validationStatus !== "validated" && <option value="validated">Validated (official enrollment confirmed)</option>}
+                  <option value="not_enrolled">Not enrolled</option>
+                  <option value="exempt">Exempt</option>
+                  {activeRow.validationStatus === "validated" && <option value="revoked">Revoke validation</option>}
+                  {activeRow.validationStatus !== "not_yet_validated" && <option value="correct">Correct grade/strand snapshot</option>}
+                </SelectField>
+              </div>
+            )}
             {(historicalEntry || historicalCorrection) && (
               <div>
                 <label className="lbl" htmlFor="physical_validation_date">Original physical validation date (optional)</label>
@@ -965,7 +970,7 @@ export default function ValidationManager({
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -14,6 +14,7 @@ import {
 import { useRouter } from "next/navigation";
 import HelpTip from "@/components/help-tip";
 import QuickTip from "@/components/quick-tip";
+import { Modal } from "@/components/modal";
 import { useRef, useState, type ChangeEvent } from "react";
 
 type Props = {
@@ -276,133 +277,137 @@ export default function ApplicationActions({ id, status, csrfToken, hasPhoto, ap
         </p>
       )}
 
-      {photoOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Correct student photo">
-          <div className="modal-panel p-5">
-            <h3 className="mb-2 text-sm font-bold">{status === "rejected" ? "Replace Rejected Photo" : "Correct Student Photo"}</h3>
-            <p className="text-muted mb-3 text-xs leading-relaxed">
-              This administrator-only upload will be reviewed again. The original image is retained until the database update succeeds.
-            </p>
-            <label className="lbl" htmlFor="photo_correction_reason">Correction reason (required)</label>
-            <textarea
-              id="photo_correction_reason"
-              className="inp"
-              rows={3}
-              minLength={8}
-              maxLength={500}
-              value={photoReason}
-              onChange={(event) => setPhotoReason(event.target.value)}
-              placeholder="e.g. Replacement photo provided at the Administration Office."
-              required
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="btn btn-outline" onClick={() => { setPhotoOpen(false); setPhotoReason(""); }} disabled={busy === "replace"}>Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={() => fileRef.current?.click()} disabled={busy === "replace" || photoReason.trim().length < 8}>
-                <ImageUp className="h-4 w-4" aria-hidden /> Choose JPG/PNG
-              </button>
-            </div>
-          </div>
+      <Modal
+        isOpen={photoOpen}
+        onClose={() => { setPhotoOpen(false); setPhotoReason(""); }}
+        title={status === "rejected" ? "Replace Rejected Photo" : "Correct Student Photo"}
+        size="sm"
+        preventCloseWhileBusy={busy === "replace"}
+      >
+        <p className="text-muted mb-3 text-xs leading-relaxed">
+          This administrator-only upload will be reviewed again. The original image is retained until the database update succeeds.
+        </p>
+        <label className="lbl" htmlFor="photo_correction_reason">Correction reason (required)</label>
+        <textarea
+          id="photo_correction_reason"
+          className="inp"
+          rows={3}
+          minLength={8}
+          maxLength={500}
+          value={photoReason}
+          onChange={(event) => setPhotoReason(event.target.value)}
+          placeholder="e.g. Replacement photo provided at the Administration Office."
+          required
+        />
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className="btn btn-outline" onClick={() => { setPhotoOpen(false); setPhotoReason(""); }} disabled={busy === "replace"}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={() => fileRef.current?.click()} disabled={busy === "replace" || photoReason.trim().length < 8}>
+            <ImageUp className="h-4 w-4" aria-hidden /> Choose JPG/PNG
+          </button>
         </div>
-      )}
+      </Modal>
 
-      {claimOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm physical ID handover">
-          <div className="modal-panel p-5">
-            <h3 className="mb-2 text-sm font-bold">Confirm Physical ID Handover</h3>
-            <QuickTip
-              className="mt-3"
-              items={[
-                "Confirm only after the card has been handed to the student.",
-                "This is recorded in the audit trail and cannot be undone.",
-                "The control number is only a lookup reference. Verify identity as the school requires.",
-              ]}
-            />
-            <dl className="my-4 grid grid-cols-2 gap-3 rounded-md border p-3 text-xs" style={{ borderColor: "var(--line)" }}>
-              <div><dt className="lbl !mb-0.5">Control Number</dt><dd className="font-mono font-bold">{applicationCode}</dd></div>
-              <div><dt className="lbl !mb-0.5">Student ID / LRN</dt><dd className="font-mono">{studentIdNumber}</dd></div>
-              <div className="col-span-2"><dt className="lbl !mb-0.5">Applicant</dt><dd className="font-semibold">{studentName}</dd></div>
-            </dl>
-            <label className="flex items-start gap-2 text-xs leading-relaxed">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={handoverConfirmed}
-                onChange={(event) => setHandoverConfirmed(event.target.checked)}
-              />
-              <span>I verified the student according to school procedure and have handed over this physical ID.</span>
-            </label>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="btn btn-outline" onClick={() => { setClaimOpen(false); setHandoverConfirmed(false); }} disabled={busy === "claim"}>
-                Cancel
-              </button>
-              <button type="button" className="btn btn-primary" onClick={claim} disabled={!handoverConfirmed || busy === "claim"}>
-                {busy === "claim" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <IdCard className="h-4 w-4" aria-hidden />}
-                Confirm Handover
-              </button>
-            </div>
-          </div>
+      <Modal
+        isOpen={claimOpen}
+        onClose={() => { setClaimOpen(false); setHandoverConfirmed(false); }}
+        title="Confirm Physical ID Handover"
+        size="sm"
+        preventCloseWhileBusy={busy === "claim"}
+      >
+        <QuickTip
+          className="mt-3"
+          items={[
+            "Confirm only after the card has been handed to the student.",
+            "This is recorded in the audit trail and cannot be undone.",
+            "The control number is only a lookup reference. Verify identity as the school requires.",
+          ]}
+        />
+        <dl className="my-4 grid grid-cols-2 gap-3 rounded-md border p-3 text-xs" style={{ borderColor: "var(--line)" }}>
+          <div><dt className="lbl !mb-0.5">Control Number</dt><dd className="font-mono font-bold">{applicationCode}</dd></div>
+          <div><dt className="lbl !mb-0.5">Student ID / LRN</dt><dd className="font-mono">{studentIdNumber}</dd></div>
+          <div className="col-span-2"><dt className="lbl !mb-0.5">Applicant</dt><dd className="font-semibold">{studentName}</dd></div>
+        </dl>
+        <label className="flex items-start gap-2 text-xs leading-relaxed">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={handoverConfirmed}
+            onChange={(event) => setHandoverConfirmed(event.target.checked)}
+          />
+          <span>I verified the student according to school procedure and have handed over this physical ID.</span>
+        </label>
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className="btn btn-outline" onClick={() => { setClaimOpen(false); setHandoverConfirmed(false); }} disabled={busy === "claim"}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-primary" onClick={claim} disabled={!handoverConfirmed || busy === "claim"}>
+            {busy === "claim" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <IdCard className="h-4 w-4" aria-hidden />}
+            Confirm Handover
+          </button>
         </div>
-      )}
+      </Modal>
 
       {/* Reject dialog */}
-      {rejectOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Reject application">
-          <div className="modal-panel p-5">
-            <h3 className="mb-2 text-sm font-bold">Reject Application</h3>
-            <p className="text-muted mb-3 text-xs leading-relaxed">
-              A rejection reason is required. The student will be emailed this reason and
-              instructed to bring a replacement photo to the Administration Office.
-            </p>
-            <label className="lbl flex items-center gap-1" htmlFor="reject_reason">
-              Rejection Reason
-              <HelpTip label="writing a rejection reason" align="start">
-                Be specific so the student knows exactly what to fix, e.g. &ldquo;Photo is blurry; retake against a plain background.&rdquo;
-              </HelpTip>
-            </label>
-            <textarea
-              id="reject_reason"
-              className="inp"
-              rows={3}
-              maxLength={500}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g. Photo is blurry and the background is not plain."
-              autoFocus
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="btn btn-outline" onClick={() => setRejectOpen(false)} disabled={busy === "reject"}>
-                Cancel
-              </button>
-              <button type="button" className="btn btn-danger" onClick={reject} disabled={busy === "reject" || reason.trim().length < 4}>
-                {busy === "reject" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Ban className="h-4 w-4" aria-hidden />}
-                Confirm Rejection
-              </button>
-            </div>
-          </div>
+      <Modal
+        isOpen={rejectOpen}
+        onClose={() => setRejectOpen(false)}
+        title="Reject Application"
+        size="sm"
+        preventCloseWhileBusy={busy === "reject"}
+      >
+        <p className="text-muted mb-3 text-xs leading-relaxed">
+          A rejection reason is required. The student will be emailed this reason and
+          instructed to bring a replacement photo to the Administration Office.
+        </p>
+        <label className="lbl flex items-center gap-1" htmlFor="reject_reason">
+          Rejection Reason
+          <HelpTip label="writing a rejection reason" align="start">
+            Be specific so the student knows exactly what to fix, e.g. &ldquo;Photo is blurry; retake against a plain background.&rdquo;
+          </HelpTip>
+        </label>
+        <textarea
+          id="reject_reason"
+          className="inp"
+          rows={3}
+          maxLength={500}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="e.g. Photo is blurry and the background is not plain."
+          autoFocus
+        />
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className="btn btn-outline" onClick={() => setRejectOpen(false)} disabled={busy === "reject"}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-danger" onClick={reject} disabled={busy === "reject" || reason.trim().length < 4}>
+            {busy === "reject" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Ban className="h-4 w-4" aria-hidden />}
+            Confirm Rejection
+          </button>
         </div>
-      )}
+      </Modal>
 
       {/* Delete confirmation */}
-      {deleteOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Delete application">
-          <div className="modal-panel p-5">
-            <h3 className="mb-2 text-sm font-bold">Delete Application</h3>
-            <p className="text-muted text-xs leading-relaxed">
-              This performs a soft delete: the record is hidden from all queues while its
-              audit history is preserved. Records in a print batch or already claimed cannot be deleted.
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="btn btn-outline" onClick={() => setDeleteOpen(false)} disabled={busy === "delete"}>
-                Cancel
-              </button>
-              <button type="button" className="btn btn-danger" onClick={doDelete} disabled={busy === "delete"}>
-                {busy === "delete" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="h-4 w-4" aria-hidden />}
-                Confirm Delete
-              </button>
-            </div>
-          </div>
+      <Modal
+        isOpen={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="Delete Application"
+        size="sm"
+        preventCloseWhileBusy={busy === "delete"}
+      >
+        <p className="text-muted text-xs leading-relaxed">
+          This performs a soft delete: the record is hidden from all queues while its
+          audit history is preserved. Records in a print batch or already claimed cannot be deleted.
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className="btn btn-outline" onClick={() => setDeleteOpen(false)} disabled={busy === "delete"}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-danger" onClick={doDelete} disabled={busy === "delete"}>
+            {busy === "delete" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="h-4 w-4" aria-hidden />}
+            Confirm Delete
+          </button>
         </div>
-      )}
+      </Modal>
     </section>
   );
 }

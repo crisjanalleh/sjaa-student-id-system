@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import ClickableRow from "@/components/clickable-row";
 import { DetailModal } from "@/components/print-progress/print-progress-dock";
 
@@ -13,7 +12,7 @@ export default function BatchRow({ batchId, code, children }: { batchId: number;
       <ClickableRow label={`View print progress for batch ${code}`} onActivate={() => setOpen(true)}>
         {children}
       </ClickableRow>
-      {open && createPortal(<DetailModal batchId={batchId} onClose={() => setOpen(false)} />, document.body)}
+      {open && <DetailModal batchId={batchId} onClose={() => setOpen(false)} />}
     </>
   );
 }

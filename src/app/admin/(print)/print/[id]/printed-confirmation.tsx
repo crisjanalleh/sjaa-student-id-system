@@ -2,6 +2,7 @@
 
 import { CheckCircle2, IdCard, Loader2, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { Modal } from "@/components/modal";
 import { useRef, useState } from "react";
 
 export default function PrintedConfirmation({
@@ -98,33 +99,35 @@ export default function PrintedConfirmation({
           </p>
         )}
       </section>
-      {confirmOpen && (
-        <div className="modal-backdrop no-print" role="dialog" aria-modal="true" aria-label="Confirm completed ID printing">
-          <div className="modal-panel p-5">
-            <h2 className="mb-2 text-sm font-bold">Mark IDs Printed and Ready</h2>
-            <p className="text-muted text-xs leading-relaxed">
-              This updates {cardCount} application records to <strong>Printed</strong>, writes the audit event, and queues student collection emails. It does not mark IDs as claimed.
-            </p>
-            <label className="mt-4 flex items-start gap-2 text-xs leading-relaxed">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={allPrinted}
-                onChange={(event) => setAllPrinted(event.target.checked)}
-              />
-              <span>All {cardCount} cards in this batch printed successfully and are ready for collection.</span>
-            </label>
-            {error && <p className="mt-3 text-xs" style={{ color: "var(--danger)" }} role="alert">{error}</p>}
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="btn btn-outline" onClick={() => setConfirmOpen(false)} disabled={busy}>Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={confirmPrinted} disabled={!allPrinted || busy}>
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="h-4 w-4" aria-hidden />}
-                Confirm Printed
-              </button>
-            </div>
-          </div>
+      <Modal
+        isOpen={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        title="Mark IDs Printed and Ready"
+        size="sm"
+        preventCloseWhileBusy={busy}
+        showCloseButton={true}
+      >
+        <p className="text-muted text-xs leading-relaxed">
+          This updates {cardCount} application records to <strong>Printed</strong>, writes the audit event, and queues student collection emails. It does not mark IDs as claimed.
+        </p>
+        <label className="mt-4 flex items-start gap-2 text-xs leading-relaxed">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={allPrinted}
+            onChange={(event) => setAllPrinted(event.target.checked)}
+          />
+          <span>All {cardCount} cards in this batch printed successfully and are ready for collection.</span>
+        </label>
+        {error && <p className="mt-3 text-xs" style={{ color: "var(--danger)" }} role="alert">{error}</p>}
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className="btn btn-outline" onClick={() => setConfirmOpen(false)} disabled={busy}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={confirmPrinted} disabled={!allPrinted || busy}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="h-4 w-4" aria-hidden />}
+            Confirm Printed
+          </button>
         </div>
-      )}
+      </Modal>
     </>
   );
 }

@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, CheckSquare2, Loader2, Printer, Square, Tria
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import SelectField from "@/components/select-field";
+import { Modal } from "@/components/modal";
 import type { AdminTemplateConfig, CardValidationSnapshot } from "@/db/schema";
 import { ScaledIdCard } from "@/components/id-card";
 import { idCardDataFromApplication } from "@/lib/id-card-data";
@@ -694,22 +695,28 @@ export default function PrintSelect({
 
       {/* Batch summary confirmation */}
       {confirmOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm batch print">
-          <div className="modal-panel !max-w-3xl p-6">
-            <h3 className="mb-2 text-base font-bold text-[var(--ink)]">Confirm Batch Print</h3>
-            <p className="text-muted mb-3 text-xs leading-relaxed">
+        <Modal
+          isOpen={confirmOpen}
+          onClose={() => setConfirmOpen(false)}
+          title="Confirm Batch Print"
+          size="xl"
+          preventCloseWhileBusy={busy}
+          showCloseButton={true}
+        >
+          <div className="space-y-4">
+            <p className="text-muted text-xs leading-relaxed">
               You are about to create a print batch for <strong>{selected.size}</strong> ID card
               {selected.size === 1 ? "" : "s"} for issue year <strong>{issueSchoolYear}</strong>. This will:
             </p>
-            <ul className="mb-3 list-inside list-disc text-xs leading-relaxed" style={{ color: "var(--muted)" }}>
+            <ul className="list-inside list-disc text-xs leading-relaxed" style={{ color: "var(--muted)" }}>
               <li>save the confirmed academic profile and current semester-validation snapshot for each card</li>
               <li>use the active template version without changing the original application data</li>
               <li>keep the existing one-initial-print-per-application restriction</li>
             </ul>
-            <p className="mb-2 text-xs font-semibold text-[var(--ink)]">Confirm each current academic profile against official school information:</p>
+            <p className="text-xs font-semibold text-[var(--ink)]">Confirm each current academic profile against official school information:</p>
 
             {/* Review indicator */}
-            <div className="mb-3 rounded-lg border p-3 bg-[var(--elevated)]" style={{ borderColor: "var(--line)" }}>
+            <div className="rounded-lg border p-3 bg-[var(--elevated)]" style={{ borderColor: "var(--line)" }}>
               <div className="flex items-center gap-2 mb-2">
                 <span className="text-xs font-semibold text-[var(--ink)]">
                   Reviewed {reviewedCount} of {selectedRows.length} students
@@ -895,7 +902,7 @@ export default function PrintSelect({
               />
               <span>I verified each displayed grade and SHS strand against official school enrollment information. These values will be frozen for this card issuance.</span>
             </label>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="flex justify-end gap-2">
               <button type="button" className="btn btn-outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
                 Cancel
               </button>
@@ -906,7 +913,7 @@ export default function PrintSelect({
                 disabled={busy || !profilesConfirmed || !profilesValid || !allRevisionsLoaded || !allReviewed}
               >
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
-                Confirm &amp; Print
+                Confirm & Print
               </button>
               {!allReviewed && (
                 <button
@@ -920,7 +927,7 @@ export default function PrintSelect({
               )}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </section>
   );

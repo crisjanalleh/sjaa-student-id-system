@@ -31,6 +31,7 @@ import DisplayPreferences from "@/components/display-preferences";
 import SjaaLogo from "@/components/sjaa-logo";
 import ManilaClock from "@/components/manila-clock";
 import PrintProgressDock from "@/components/print-progress/print-progress-dock";
+import { Modal } from "@/components/modal";
 import { readJsonResponse } from "@/lib/client-response";
 import type { UnreadCounts, UnreadSection } from "@/lib/unread";
 
@@ -127,15 +128,6 @@ export default function AdminShell({
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [drawerOpen]);
-
-  useEffect(() => {
-    if (!signOutOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !loggingOut) setSignOutOpen(false);
-    };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [signOutOpen, loggingOut]);
 
   // Entering a section marks it read (its list was just rendered). Arrivals after that raise the
   // badge and the page's "new" chip until the admin views them or reopens the section.
@@ -420,58 +412,53 @@ export default function AdminShell({
       </div>
       <PrintProgressDock />
 
-      {signOutOpen && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="signout-title"
-          onClick={() => {
-            if (!loggingOut) setSignOutOpen(false);
-          }}
-        >
-          <div className="modal-panel overflow-hidden p-0" onClick={(event) => event.stopPropagation()}>
-            <div className="flex flex-col items-center px-6 pb-5 pt-7 text-center">
-              <span
-                className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border"
-                style={{
-                  background: "color-mix(in srgb, var(--danger) 12%, transparent)",
-                  borderColor: "color-mix(in srgb, var(--danger) 28%, transparent)",
-                  color: "var(--danger)",
-                }}
-                aria-hidden
-              >
-                <LogOut className="h-6 w-6" />
-              </span>
-              <h2 id="signout-title" className="text-base font-extrabold tracking-tight text-[var(--ink)]">
-                Sign out of SJAA Admin?
-              </h2>
-              <p className="text-muted mt-2 max-w-xs text-xs leading-relaxed">
-                You will be returned to the sign-in page and will need your credentials to continue.
-              </p>
-              {logoutError && (
-                <p className="mt-3 text-xs font-semibold" style={{ color: "var(--danger)" }} role="alert">
-                  {logoutError}
-                </p>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-2.5 border-t border-[var(--line)] bg-[var(--card)]/60 px-5 py-4">
-              <button
-                type="button"
-                className="btn btn-outline justify-center"
-                onClick={() => setSignOutOpen(false)}
-                disabled={loggingOut}
-              >
-                Stay signed in
-              </button>
-              <button type="button" className="btn btn-danger justify-center" onClick={logout} disabled={loggingOut}>
-                {loggingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <LogOut className="h-4 w-4" aria-hidden />}
-                Sign out
-              </button>
-            </div>
-          </div>
+      <Modal
+        isOpen={signOutOpen}
+        onClose={() => {
+          if (!loggingOut) setSignOutOpen(false);
+        }}
+        title="Sign out of SJAA Admin?"
+        titleId="signout-title"
+        size="sm"
+        preventCloseWhileBusy={loggingOut}
+        aria-describedby={logoutError ? "signout-error" : undefined}
+      >
+        <div className="flex flex-col items-center px-6 pb-5 pt-7 text-center">
+          <span
+            className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border"
+            style={{
+              background: "color-mix(in srgb, var(--danger) 12%, transparent)",
+              borderColor: "color-mix(in srgb, var(--danger) 28%, transparent)",
+              color: "var(--danger)",
+            }}
+            aria-hidden
+          >
+            <LogOut className="h-6 w-6" />
+          </span>
+          <p className="text-muted mt-2 max-w-xs text-xs leading-relaxed">
+            You will be returned to the sign-in page and will need your credentials to continue.
+          </p>
+          {logoutError && (
+            <p id="signout-error" className="mt-3 text-xs font-semibold" style={{ color: "var(--danger)" }} role="alert">
+              {logoutError}
+            </p>
+          )}
         </div>
-      )}
+        <div className="grid grid-cols-2 gap-2.5 border-t border-[var(--line)] bg-[var(--card)]/60 px-5 py-4">
+          <button
+            type="button"
+            className="btn btn-outline justify-center"
+            onClick={() => setSignOutOpen(false)}
+            disabled={loggingOut}
+          >
+            Stay signed in
+          </button>
+          <button type="button" className="btn btn-danger justify-center" onClick={logout} disabled={loggingOut}>
+            {loggingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <LogOut className="h-4 w-4" aria-hidden />}
+            Sign out
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }
