@@ -244,7 +244,7 @@ function StudentPreviewCard({
         Inspect the actual card for each selected student before creating the batch.
       </p>
 
-      <div className="grid gap-4 lg:grid-cols-2 items-start">
+      <div className="student-preview-grid" style={{ containerType: "inline-size" }}>
         <div className="flex flex-col items-center min-w-0">
           <p className="text-xs text-muted mb-1">Front</p>
           <ScaledIdCard

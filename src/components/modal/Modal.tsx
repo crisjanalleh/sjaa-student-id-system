@@ -57,7 +57,8 @@ function trapFocus(container: HTMLElement, event: KeyboardEvent) {
   }
 }
 
-interface ScrollLockState {
+interface ScrollLockToken {
+  id: symbol;
   scrollY: number;
   originalStyles: {
     position: string;
@@ -68,11 +69,12 @@ interface ScrollLockState {
   };
 }
 
-const scrollLockStack: ScrollLockState[] = [];
-let scrollLockCount = 0;
+const activeScrollLocks = new Set<symbol>();
+let scrollLockState: { scrollY: number; originalStyles: ScrollLockToken["originalStyles"] } | null = null;
 
-function acquireScrollLock(): number {
-  if (scrollLockCount === 0) {
+function acquireScrollLock(): symbol {
+  const token = Symbol("scroll-lock");
+  if (activeScrollLocks.size === 0) {
     const scrollY = window.scrollY;
     const originalStyles = {
       position: document.body.style.position,
@@ -89,25 +91,23 @@ function acquireScrollLock(): number {
     if (scrollbarWidth > 0) {
       document.body.style.paddingRight = `${scrollbarWidth}px`;
     }
-    scrollLockStack.push({ scrollY, originalStyles });
+    scrollLockState = { scrollY, originalStyles };
   }
-  scrollLockCount++;
-  return scrollLockCount - 1;
+  activeScrollLocks.add(token);
+  return token;
 }
 
-function releaseScrollLock(index: number) {
-  if (index < 0 || index >= scrollLockStack.length) return;
-  scrollLockCount--;
-  if (scrollLockCount === 0) {
-    const state = scrollLockStack.pop();
-    if (state) {
-      document.body.style.position = state.originalStyles.position;
-      document.body.style.top = state.originalStyles.top;
-      document.body.style.width = state.originalStyles.width;
-      document.body.style.overflow = state.originalStyles.overflow;
-      document.body.style.paddingRight = state.originalStyles.paddingRight;
-      window.scrollTo(0, state.scrollY);
-    }
+function releaseScrollLock(token: symbol) {
+  if (!activeScrollLocks.has(token)) return;
+  activeScrollLocks.delete(token);
+  if (activeScrollLocks.size === 0 && scrollLockState) {
+    document.body.style.position = scrollLockState.originalStyles.position;
+    document.body.style.top = scrollLockState.originalStyles.top;
+    document.body.style.width = scrollLockState.originalStyles.width;
+    document.body.style.overflow = scrollLockState.originalStyles.overflow;
+    document.body.style.paddingRight = scrollLockState.originalStyles.paddingRight;
+    window.scrollTo(0, scrollLockState.scrollY);
+    scrollLockState = null;
   }
 }
 
@@ -147,7 +147,7 @@ export function Modal({
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousActiveElement = useRef<HTMLElement | null>(null);
-  const scrollLockIndexRef = useRef<number>(-1);
+  const scrollLockTokenRef = useRef<symbol | null>(null);
   const modalIdRef = useRef<number>(-1);
   const generatedTitleId = useId();
 
@@ -186,7 +186,7 @@ export function Modal({
     modalStack.push(entry);
 
     previousActiveElement.current = document.activeElement as HTMLElement;
-    scrollLockIndexRef.current = acquireScrollLock();
+    scrollLockTokenRef.current = acquireScrollLock();
 
     const panel = panelRef.current;
     if (panel) {
@@ -203,8 +203,10 @@ export function Modal({
       if (idx !== -1) {
         modalStack.splice(idx, 1);
       }
-      releaseScrollLock(scrollLockIndexRef.current);
-      scrollLockIndexRef.current = -1;
+      if (scrollLockTokenRef.current) {
+        releaseScrollLock(scrollLockTokenRef.current);
+        scrollLockTokenRef.current = null;
+      }
 
       if (previousActiveElement.current && previousActiveElement.current.isConnected) {
         previousActiveElement.current.focus();
@@ -231,9 +233,25 @@ export function Modal({
       }
     };
 
+    const handleFocusIn = (event: FocusEvent) => {
+      if (!isTopmostModal()) return;
+      const target = event.target as HTMLElement;
+      if (panelRef.current && !panelRef.current.contains(target)) {
+        event.preventDefault();
+        const focusable = getFocusableElements(panelRef.current);
+        if (focusable.length > 0) {
+          focusable[0].focus();
+        } else {
+          panelRef.current.focus();
+        }
+      }
+    };
+
     document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("focusin", handleFocusIn, true);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("focusin", handleFocusIn, true);
     };
   }, [isOpen, isTopmostModal, handleClose]);
 
