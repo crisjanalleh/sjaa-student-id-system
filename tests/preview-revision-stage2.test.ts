@@ -310,16 +310,222 @@ test("refresh clears revision and review state (simulated)", () => {
 
 test("review invalidation when revision changes (simulated)", () => {
   const revisions = new Map<number, string>([[1, "rev-A"]]);
-  const reviewed = new Set<number>([1]);
+  const reviewed = new Map<number, string>([[1, "rev-A"]]);
 
-  // Revision for student 1 changes from rev-A to rev-B -> review cleared
+  // Revision for student 1 changes from rev-A to rev-B -> review no longer matches
   const nextRevisions = new Map(revisions);
   nextRevisions.set(1, "rev-B");
   const oldRev = revisions.get(1);
   const newRev = nextRevisions.get(1);
   assert.notEqual(oldRev, newRev);
 
-  const nextReviewed = new Set(reviewed);
-  nextReviewed.delete(1);
-  assert.equal(nextReviewed.has(1), false);
+  const isReviewedAfterChange =
+    newRev !== undefined && reviewed.get(1) === newRev;
+  assert.equal(isReviewedAfterChange, false);
 });
+
+/* ========================================================================
+   7. Strict template version validation (pure logic)
+   ======================================================================== */
+
+function validateTemplateVersion(raw: unknown): { valid: boolean; code?: string; error?: string } {
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0 || !Number.isSafeInteger(raw)) {
+    return {
+      valid: false,
+      code: "invalid_template_version",
+      error: "Template version must be a positive whole number.",
+    };
+  }
+  return { valid: true };
+}
+
+test("template version validation: missing (undefined)", () => {
+  const result = validateTemplateVersion(undefined);
+  assert.equal(result.valid, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: empty string", () => {
+  const result = validateTemplateVersion("");
+  assert.equal(result.valid, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: malformed string", () => {
+  const result = validateTemplateVersion("abc");
+  assert.equal(result.valid, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: fractional", () => {
+  const result = validateTemplateVersion(1.5);
+  assert.equal(result.valid, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: negative", () => {
+  const result = validateTemplateVersion(-1);
+  assert.equal(result.valid, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: zero", () => {
+  const result = validateTemplateVersion(0);
+  assert.equal(result.valid, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: unsafe integer", () => {
+  const result = validateTemplateVersion(Number.MAX_SAFE_INTEGER + 1);
+  assert.equal(result.valid, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: exact match", () => {
+  const result = validateTemplateVersion(1);
+  assert.equal(result.valid, true);
+});
+
+test("template version validation: large safe integer", () => {
+  const result = validateTemplateVersion(Number.MAX_SAFE_INTEGER);
+  assert.equal(result.valid, true);
+});
+
+/* ========================================================================
+   8. Conflict classification (pure logic)
+   ======================================================================== */
+
+test("classifyBatchConflict: template_version_mismatch without stale codes is template_mismatch", () => {
+  const result = classifyBatchConflict({
+    code: "template_version_mismatch",
+    error: "Template changed.",
+  });
+  assert.equal((result as { kind: string }).kind, "template_mismatch");
+});
+
+test("classifyBatchConflict: preview_stale with codes is stale_preview (not confused with template)", () => {
+  const result = classifyBatchConflict({
+    code: "preview_stale",
+    error: "Records changed.",
+    staleApplicationCodes: ["SJAA-26-AB7K9M"],
+  });
+  assert.equal((result as { kind: string }).kind, "stale_preview");
+});
+
+test("classifyBatchConflict: not_approved is other kind", () => {
+  const result = classifyBatchConflict({
+    code: "not_approved",
+    error: "Not approved.",
+  });
+  assert.equal((result as { kind: string }).kind, "other");
+});
+
+test("classifyBatchConflict: already_printed is other kind", () => {
+  const result = classifyBatchConflict({
+    code: "already_printed",
+    error: "Already printed.",
+  });
+  assert.equal((result as { kind: string }).kind, "other");
+});
+
+test("classifyBatchConflict: records_missing is other kind", () => {
+  const result = classifyBatchConflict({
+    code: "records_missing",
+    error: "Records missing.",
+  });
+  assert.equal((result as { kind: string }).kind, "other");
+});
+
+/* ========================================================================
+   9. Review revision binding logic (simulated client state)
+   ======================================================================== */
+
+function isReviewed(
+  previewRevisions: Map<number, string>,
+  reviewedRevisions: Map<number, string>,
+  applicationId: number,
+): boolean {
+  const revision = previewRevisions.get(applicationId);
+  return revision !== undefined && reviewedRevisions.get(applicationId) === revision;
+}
+
+function allReviewed(
+  selectedIds: number[],
+  previewRevisions: Map<number, string>,
+  reviewedRevisions: Map<number, string>,
+): boolean {
+  return selectedIds.length > 0 && selectedIds.every((id) => isReviewed(previewRevisions, reviewedRevisions, id));
+}
+
+test("review revision binding: reviewing current revision counts as reviewed", () => {
+  const previewRevisions = new Map([[1, "rev-A"]]);
+  const reviewedRevisions = new Map([[1, "rev-A"]]);
+  assert.equal(isReviewed(previewRevisions, reviewedRevisions, 1), true);
+});
+
+test("review revision binding: revision mismatch means not reviewed", () => {
+  const previewRevisions = new Map([[1, "rev-B"]]);
+  const reviewedRevisions = new Map([[1, "rev-A"]]);
+  assert.equal(isReviewed(previewRevisions, reviewedRevisions, 1), false);
+});
+
+test("review revision binding: no preview revision means not reviewed", () => {
+  const previewRevisions = new Map<number, string>();
+  const reviewedRevisions = new Map([[1, "rev-A"]]);
+  assert.equal(isReviewed(previewRevisions, reviewedRevisions, 1), false);
+});
+
+test("review revision binding: replacing preview revision invalidates previous review", () => {
+  const previewRevisions = new Map([[1, "rev-A"]]);
+  const reviewedRevisions = new Map([[1, "rev-A"]]);
+  assert.equal(isReviewed(previewRevisions, reviewedRevisions, 1), true);
+
+  previewRevisions.set(1, "rev-B");
+  assert.equal(isReviewed(previewRevisions, reviewedRevisions, 1), false);
+});
+
+test("review revision binding: clearing revision invalidates previous review", () => {
+  const previewRevisions = new Map([[1, "rev-A"]]);
+  const reviewedRevisions = new Map([[1, "rev-A"]]);
+  assert.equal(isReviewed(previewRevisions, reviewedRevisions, 1), true);
+
+  previewRevisions.delete(1);
+  assert.equal(isReviewed(previewRevisions, reviewedRevisions, 1), false);
+});
+
+test("review revision binding: refreshing one student does not invalidate unrelated students", () => {
+  const previewRevisions = new Map([[1, "rev-A"], [2, "rev-B"]]);
+  const reviewedRevisions = new Map([[1, "rev-A"], [2, "rev-B"]]);
+
+  // Simulate refreshPreview(1): delete revision and review for student 1 only
+  previewRevisions.delete(1);
+  reviewedRevisions.delete(1);
+
+  assert.equal(isReviewed(previewRevisions, reviewedRevisions, 1), false);
+  assert.equal(isReviewed(previewRevisions, reviewedRevisions, 2), true);
+});
+
+test("review revision binding: refreshing all previews invalidates all prior reviews", () => {
+  const previewRevisions = new Map([[1, "rev-A"], [2, "rev-B"]]);
+  const reviewedRevisions = new Map([[1, "rev-A"], [2, "rev-B"]]);
+
+  // Simulate refreshAllPreviews: clear both maps
+  previewRevisions.clear();
+  reviewedRevisions.clear();
+
+  assert.equal(allReviewed([1, 2], previewRevisions, reviewedRevisions), false);
+});
+
+test("review revision binding: deselecting a student removes eligibility for review completion", () => {
+  const selectedIds = [1, 2];
+  const previewRevisions = new Map([[1, "rev-A"], [2, "rev-B"]]);
+  const reviewedRevisions = new Map([[1, "rev-A"], [2, "rev-B"]]);
+
+  assert.equal(allReviewed(selectedIds, previewRevisions, reviewedRevisions), true);
+
+  // Simulate deselecting student 2
+  const remainingIds = selectedIds.filter((id) => id !== 2);
+  assert.equal(allReviewed(remainingIds, previewRevisions, reviewedRevisions), true);
+  assert.equal(remainingIds.length, 1);
+});
+

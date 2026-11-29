@@ -19,7 +19,7 @@ import {
   readJsonObjectBounded,
   RequestBodyTooLargeError,
 } from "@/lib/request";
-import { getTemplateConfig, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
+import { getTemplateConfig, getTemplateConfigForUpdate, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -114,12 +114,28 @@ export async function POST(req: Request) {
     previewRevisions.set(id, revision);
   }
 
+  const expectedTemplateVersionRaw = body.templateVersion;
+  let expectedTemplateVersion: number;
+  if (
+    typeof expectedTemplateVersionRaw !== "number" ||
+    !Number.isInteger(expectedTemplateVersionRaw) ||
+    expectedTemplateVersionRaw <= 0 ||
+    !Number.isSafeInteger(expectedTemplateVersionRaw)
+  ) {
+    return json(422, {
+      ok: false,
+      code: "invalid_template_version",
+      error: "Template version must be a positive whole number.",
+    });
+  }
+  expectedTemplateVersion = expectedTemplateVersionRaw;
+
   const ip = clientIp(req);
 
   // Deadlocks / lock timeouts are expected when admins create batches at the same time; retry briefly.
   let txResult: Awaited<ReturnType<typeof createBatch>>;
   try {
-    txResult = await withRetry(() => createBatch(ids, profiles, previewRevisions, ctx.admin.id, ip));
+    txResult = await withRetry(() => createBatch(ids, profiles, previewRevisions, expectedTemplateVersion, ctx.admin.id, ip));
   } catch (caught) {
     console.error("batch creation failed", caught);
     return json(503, { ok: false, error: "The database was busy and the batch was not created. Nothing was changed. Please try again." });
@@ -157,6 +173,7 @@ async function createBatch(
   ids: number[],
   profiles: Map<number, IssuanceAcademicProfile>,
   previewRevisions: Map<number, string>,
+  expectedTemplateVersion: number,
   adminId: number,
   ip: string | null,
 ) {
@@ -190,7 +207,15 @@ async function createBatch(
       return { error: "One or more records were already printed in a previous batch.", code: "already_printed" };
     }
 
-    const template = await getTemplateConfig(tx);
+    const template = await getTemplateConfigForUpdate(tx);
+    if (template.version !== expectedTemplateVersion) {
+      return {
+        error:
+          "The ID template changed after Batch Printing was opened. Refresh the Batch Printing page and reopen the confirmation dialog before continuing.",
+        code: "template_version_mismatch",
+      };
+    }
+
     const validationRows = await tx
       .select({
         applicationId: studentTermValidations.studentApplicationId,

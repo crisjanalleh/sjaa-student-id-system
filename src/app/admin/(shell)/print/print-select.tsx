@@ -293,37 +293,8 @@ export default function PrintSelect({
   const [previewedStudentId, setPreviewedStudentId] = useState<number | null>(null);
   const [previewGeneration, setPreviewGeneration] = useState(0);
   const [previewRevisions, setPreviewRevisions] = useState<Map<number, string>>(new Map());
-  const [reviewedStudentIds, setReviewedStudentIds] = useState<Set<number>>(new Set());
+  const [reviewedRevisions, setReviewedRevisions] = useState<Map<number, string>>(new Map());
   const requestInFlight = useRef(false);
-  const previousRevisionsRef = useRef<Map<number, string>>(new Map());
-
-  // When a student's preview revision changes (new value or removed), invalidate
-  // their review state so a stale review cannot be counted against the new revision.
-  useEffect(() => {
-    const oldMap = previousRevisionsRef.current;
-    const newMap = previewRevisions;
-    const idsToClear: number[] = [];
-    for (const [id, rev] of newMap) {
-      if (oldMap.get(id) !== rev) {
-        idsToClear.push(id);
-      }
-    }
-    for (const id of oldMap.keys()) {
-      if (!newMap.has(id)) {
-        idsToClear.push(id);
-      }
-    }
-    if (idsToClear.length > 0) {
-      Promise.resolve().then(() => {
-        setReviewedStudentIds((current) => {
-          const next = new Set(current);
-          for (const id of idsToClear) next.delete(id);
-          return next;
-        });
-      });
-    }
-    previousRevisionsRef.current = new Map(newMap);
-  }, [previewRevisions]);
 
   const selectableApplications = applications.slice(0, MAX_BATCH_SIZE);
   const allSelected =
@@ -346,8 +317,14 @@ export default function PrintSelect({
 
   const selectedIds = selectedRows.map((r) => r.id);
 
-  const reviewedCount = selectedRows.filter((r) => reviewedStudentIds.has(r.id)).length;
-  const allReviewed = selectedRows.length > 0 && reviewedCount === selectedRows.length;
+  const reviewedCount = selectedRows.filter((r) => {
+    const revision = previewRevisions.get(r.id);
+    return revision !== undefined && reviewedRevisions.get(r.id) === revision;
+  }).length;
+  const allReviewed = selectedRows.length > 0 && selectedRows.every((r) => {
+    const revision = previewRevisions.get(r.id);
+    return revision !== undefined && reviewedRevisions.get(r.id) === revision;
+  });
   const allRevisionsLoaded = selectedRows.every((r) => previewRevisions.has(r.id));
 
   const beginConfirmation = () => {
@@ -368,7 +345,7 @@ export default function PrintSelect({
     );
     setProfilesConfirmed(false);
     setPreviewRevisions(new Map());
-    setReviewedStudentIds(new Set());
+    setReviewedRevisions(new Map());
     setPreviewGeneration(0);
     setPreviewedStudentId(selectedRows[0]?.id ?? null);
     setConfirmOpen(true);
@@ -388,8 +365,8 @@ export default function PrintSelect({
       next.delete(applicationId);
       return next;
     });
-    setReviewedStudentIds((prev) => {
-      const next = new Set(prev);
+    setReviewedRevisions((prev) => {
+      const next = new Map(prev);
       next.delete(applicationId);
       return next;
     });
@@ -411,8 +388,8 @@ export default function PrintSelect({
       next.delete(id);
       return next;
     });
-    setReviewedStudentIds((prev) => {
-      const next = new Set(prev);
+    setReviewedRevisions((prev) => {
+      const next = new Map(prev);
       next.delete(id);
       return next;
     });
@@ -424,7 +401,7 @@ export default function PrintSelect({
       allSelected ? new Set() : new Set(selectableApplications.map((a) => a.id)),
     );
     setPreviewRevisions(new Map());
-    setReviewedStudentIds(new Set());
+    setReviewedRevisions(new Map());
     setPreviewGeneration(0);
   };
 
@@ -449,12 +426,15 @@ export default function PrintSelect({
   }, []);
 
   const handleReviewToggle = (applicationId: number) => {
-    const hasRevision = previewRevisions.has(applicationId);
-    if (!hasRevision) return;
-    setReviewedStudentIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(applicationId)) next.delete(applicationId);
-      else next.add(applicationId);
+    const currentRevision = previewRevisions.get(applicationId);
+    if (currentRevision === undefined) return;
+    setReviewedRevisions((prev) => {
+      const next = new Map(prev);
+      if (next.get(applicationId) === currentRevision) {
+        next.delete(applicationId);
+      } else {
+        next.set(applicationId, currentRevision);
+      }
       return next;
     });
   };
@@ -466,8 +446,8 @@ export default function PrintSelect({
       next.delete(applicationId);
       return next;
     });
-    setReviewedStudentIds((prev) => {
-      const next = new Set(prev);
+    setReviewedRevisions((prev) => {
+      const next = new Map(prev);
       next.delete(applicationId);
       return next;
     });
@@ -476,7 +456,7 @@ export default function PrintSelect({
   const refreshAllPreviews = () => {
     setPreviewGeneration((g) => g + 1);
     setPreviewRevisions(new Map());
-    setReviewedStudentIds(new Set());
+    setReviewedRevisions(new Map());
   };
 
   async function createBatch() {
@@ -502,6 +482,22 @@ export default function PrintSelect({
       );
       return;
     }
+    const missingReviewCodes = selectedRows
+      .filter((application) => {
+        const revision = previewRevisions.get(application.id);
+        return revision === undefined || reviewedRevisions.get(application.id) !== revision;
+      })
+      .map((application) => application.code);
+    if (missingReviewCodes.length > 0) {
+      setError(
+        `Missing review for: ${missingReviewCodes.slice(0, 5).join(", ")}${missingReviewCodes.length > 5 ? "…" : ""}. Please review each student's card before creating the batch.`,
+      );
+      return;
+    }
+    if (typeof templateVersion !== "number" || !Number.isInteger(templateVersion) || templateVersion <= 0 || !Number.isSafeInteger(templateVersion)) {
+      setError("Template version is invalid. Refresh the Batch Printing page and try again.");
+      return;
+    }
     requestInFlight.current = true;
     setBusy(true);
     setError("");
@@ -517,8 +513,9 @@ export default function PrintSelect({
             ...profiles[application.id],
           })),
           previewRevisions: Object.fromEntries(
-            selectedRows.map((application) => [application.id, previewRevisions.get(application.id)!]),
+            selectedRows.map((application) => [application.id, previewRevisions.get(application.id)]),
           ),
+          templateVersion,
         }),
       });
       const data = (await res.json().catch(() => null)) as
@@ -552,8 +549,8 @@ export default function PrintSelect({
             }
             return next;
           });
-          setReviewedStudentIds((current) => {
-            const next = new Set(current);
+          setReviewedRevisions((current) => {
+            const next = new Map(current);
             for (const code of classification.staleCodes) {
               const app = selectedRows.find((r) => r.code === code);
               if (app) next.delete(app.id);
@@ -596,7 +593,7 @@ export default function PrintSelect({
       ? null
       : (profiles[currentStudent.id] ?? defaultProfile(currentStudent));
   const currentRevision = currentStudent ? previewRevisions.get(currentStudent.id) ?? null : null;
-  const currentIsReviewed = currentStudent ? reviewedStudentIds.has(currentStudent.id) : false;
+  const currentIsReviewed = currentStudent ? reviewedRevisions.get(currentStudent.id) === currentRevision : false;
 
   const previewIndex = previewedStudentId === null ? -1 : selectedIds.indexOf(previewedStudentId);
   const hasPrev = previewIndex > 0;
@@ -817,7 +814,8 @@ export default function PrintSelect({
             <div className="max-h-64 space-y-2.5 overflow-y-auto rounded-lg border p-3" style={{ borderColor: "var(--line)" }}>
               {selectedRows.map((r) => {
                 const hasRevision = previewRevisions.has(r.id);
-                const isReviewed = reviewedStudentIds.has(r.id);
+                const revision = previewRevisions.get(r.id);
+                const isReviewed = revision !== undefined && reviewedRevisions.get(r.id) === revision;
                 return (
                   <div key={r.id} className="grid items-center gap-3 rounded-lg border p-3 sm:grid-cols-[minmax(180px,1fr)_160px_220px_120px]" style={{ borderColor: "var(--line)" }}>
                     <div className="min-w-0 text-xs">

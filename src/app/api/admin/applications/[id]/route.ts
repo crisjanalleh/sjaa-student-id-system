@@ -46,9 +46,29 @@ export async function GET(
   const url = new URL(req.url);
   const requestedGradeLevel = url.searchParams.get("gradeLevel") || undefined;
   const requestedTrackStrand = url.searchParams.get("trackStrand") || undefined;
-  const expectedTemplateVersion = url.searchParams.get("templateVersion");
-  const expectedTemplateVersionNum =
-    expectedTemplateVersion !== null ? Number.parseInt(expectedTemplateVersion, 10) : undefined;
+  const expectedTemplateVersionRaw = url.searchParams.get("templateVersion");
+
+  let expectedTemplateVersionNum: number | undefined;
+  if (expectedTemplateVersionRaw === null || expectedTemplateVersionRaw === "") {
+    return json(422, {
+      ok: false,
+      code: "invalid_template_version",
+      error: "A template version is required to generate a card preview.",
+    });
+  }
+  expectedTemplateVersionNum = Number.parseInt(expectedTemplateVersionRaw, 10);
+  if (
+    !Number.isFinite(expectedTemplateVersionNum) ||
+    !Number.isInteger(expectedTemplateVersionNum) ||
+    expectedTemplateVersionNum <= 0 ||
+    !Number.isSafeInteger(expectedTemplateVersionNum)
+  ) {
+    return json(422, {
+      ok: false,
+      code: "invalid_template_version",
+      error: "Template version must be a positive whole number.",
+    });
+  }
 
   const [app] = await db
     .select({
@@ -102,11 +122,7 @@ export async function GET(
   }
 
   const templateRow = await getTemplateConfig();
-  if (
-    expectedTemplateVersionNum !== undefined &&
-    Number.isSafeInteger(expectedTemplateVersionNum) &&
-    templateRow.version !== expectedTemplateVersionNum
-  ) {
+  if (templateRow.version !== expectedTemplateVersionNum) {
     return json(409, {
       ok: false,
       code: "template_version_mismatch",
