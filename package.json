@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test:validation": "tsx --test tests/semester-validation.test.ts",
     "test:migrations": "tsx --test tests/migrate-all.test.ts",
+    "test:crypto": "tsx --test tests/crypto.test.ts",
     "test:email": "tsx scripts/test-email.ts",
     "db:migrate:orientation": "tsx scripts/migrate-template-orientation.ts",
     "db:migrate:portrait-template": "tsx scripts/migrate-portrait-template.ts",

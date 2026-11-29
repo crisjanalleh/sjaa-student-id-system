@@ -74,11 +74,12 @@ async function main() {
       process.exit(1);
     }
 
+    const passwordHash = await hashPassword(password);
     const adminId = await createInitialAdmin({
       username,
       fullName,
       email,
-      passwordHash: hashPassword(password),
+      passwordHash,
       method: scripted ? "cli-scripted" : "cli",
     });
     if (!adminId) {

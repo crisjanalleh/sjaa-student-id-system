@@ -24,7 +24,20 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const GENERIC_FAILURE = "Invalid username or password.";
-let dummyHash: string | null = null;
+// Cached as a Promise so concurrent first-time unknown-user requests share one
+// hash instead of each computing a dummy. Cleared on rejection so a transient
+// failure does not permanently poison the cache.
+let dummyHashPromise: Promise<string> | null = null;
+
+function getDummyHash(): Promise<string> {
+  if (!dummyHashPromise) {
+    dummyHashPromise = hashPassword(randomToken(12)).catch((error: unknown) => {
+      dummyHashPromise = null;
+      throw error;
+    });
+  }
+  return dummyHashPromise;
+}
 
 function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status });
@@ -71,7 +84,10 @@ export async function POST(req: Request) {
   const admin = rows[0];
 
   // Hash against a throwaway value for unknown users so response time does not reveal which usernames exist.
-  const passwordOk = verifyPassword(password, admin?.passwordHash ?? (dummyHash ??= hashPassword(randomToken(12))));
+  const passwordOk = await verifyPassword(
+    password,
+    admin?.passwordHash ?? (await getDummyHash()),
+  );
   if (!admin || !admin.isActive || !passwordOk) {
     await audit({
       action: "auth.login_failed",

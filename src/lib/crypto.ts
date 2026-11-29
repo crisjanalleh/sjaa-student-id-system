@@ -4,7 +4,7 @@ import {
   createHash,
   randomBytes,
   randomInt,
-  scryptSync,
+  scrypt,
   timingSafeEqual,
 } from "node:crypto";
 import { config } from "@/lib/config";
@@ -55,25 +55,101 @@ export function safeEqual(a: string, b: string): boolean {
 
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 } as const;
 const KEYLEN = 64;
+const SALT_BYTES = 16;
 
-export function hashPassword(password: string): string {
-  const salt = randomBytes(16);
-  const key = scryptSync(password, salt, KEYLEN, SCRYPT_PARAMS);
+type ScryptOptions = {
+  N: number;
+  r: number;
+  p: number;
+  // scrypt's maxmem default is 32 MiB; N=16384,r=8 needs ~16 MiB. Keep a
+  // bounded ceiling so a malformed stored hash cannot request huge buffers.
+  maxmem: number;
+};
+
+const SCRYPT_MAXMEM = 64 * 1024 * 1024;
+
+/** Promise-based wrapper around Node's callback `scrypt()` (non-blocking). */
+function scryptAsync(
+  password: string,
+  salt: Buffer,
+  keylen: number,
+  options: ScryptOptions,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, keylen, options, (error, derivedKey) => {
+      if (error) reject(error);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(SALT_BYTES);
+  const key = await scryptAsync(password, salt, KEYLEN, {
+    ...SCRYPT_PARAMS,
+    maxmem: SCRYPT_MAXMEM,
+  });
   return `scrypt$${SCRYPT_PARAMS.N}$${SCRYPT_PARAMS.r}$${SCRYPT_PARAMS.p}$${salt.toString(
     "base64",
   )}$${Buffer.from(key).toString("base64")}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+// A legitimate scrypt encoding is exactly six `$`-separated parts. The numeric
+// parameters must be positive integers within safe bounds so a malformed or
+// tampered database value cannot trigger unreasonable memory/CPU use.
+const MAX_SCRYPT_N = 1 << 20; // 1,048,576
+const MAX_SCRYPT_R = 8;
+const MAX_SCRYPT_P = 4;
+const MAX_SCRYPT_KEYLEN = 128;
+
+function parseStoredHash(stored: string): {
+  N: number;
+  r: number;
+  p: number;
+  salt: Buffer;
+  expected: Buffer;
+} | null {
+  const parts = stored.split("$");
+  if (parts.length !== 6) return null;
+  const [scheme, nRaw, rRaw, pRaw, saltB64, keyB64] = parts;
+  if (scheme !== "scrypt") return null;
+  if (!/^[1-9][0-9]{0,6}$/.test(nRaw)) return null;
+  if (!/^[1-9][0-9]{0,2}$/.test(rRaw)) return null;
+  if (!/^[1-9][0-9]{0,1}$/.test(pRaw)) return null;
+
+  const N = Number(nRaw);
+  const r = Number(rRaw);
+  const p = Number(pRaw);
+  if (!Number.isSafeInteger(N) || N > MAX_SCRYPT_N) return null;
+  if (!Number.isSafeInteger(r) || r > MAX_SCRYPT_R) return null;
+  if (!Number.isSafeInteger(p) || p > MAX_SCRYPT_P) return null;
+  // scrypt requires N to be a power of two greater than 1.
+  if (N <= 1 || (N & (N - 1)) !== 0) return null;
+
+  const salt = Buffer.from(saltB64, "base64");
+  const expected = Buffer.from(keyB64, "base64");
+  if (salt.length === 0 || expected.length === 0) return null;
+  if (expected.length > MAX_SCRYPT_KEYLEN) return null;
+
+  return { N, r, p, salt, expected };
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  let parsed: ReturnType<typeof parseStoredHash>;
   try {
-    const [scheme, n, r, p, saltB64, keyB64] = stored.split("$");
-    if (scheme !== "scrypt") return false;
-    const salt = Buffer.from(saltB64, "base64");
-    const expected = Buffer.from(keyB64, "base64");
-    const actual = scryptSync(password, salt, expected.length, {
-      N: Number(n),
-      r: Number(r),
-      p: Number(p),
+    parsed = parseStoredHash(stored);
+  } catch {
+    return false;
+  }
+  if (!parsed) return false;
+
+  const { N, r, p, salt, expected } = parsed;
+  try {
+    const actual = await scryptAsync(password, salt, expected.length, {
+      N,
+      r,
+      p,
+      maxmem: SCRYPT_MAXMEM,
     });
     return (
       actual.length === expected.length &&

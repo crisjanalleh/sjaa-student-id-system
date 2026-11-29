@@ -72,11 +72,12 @@ export async function POST(req: Request) {
   }
 
   try {
+    const passwordHash = await hashPassword(password);
     const adminId = await createInitialAdmin({
       username,
       fullName,
       email,
-      passwordHash: hashPassword(password),
+      passwordHash,
       method: "web",
       ip,
     });

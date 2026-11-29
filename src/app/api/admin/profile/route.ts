@@ -48,7 +48,7 @@ export async function POST(req: Request) {
   if (!/^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/.test(email)) {
     return response(422, { ok: false, field: "email", error: "Enter a valid email address." });
   }
-  if (!currentPassword || !verifyPassword(currentPassword, ctx.admin.passwordHash)) {
+  if (!currentPassword || !(await verifyPassword(currentPassword, ctx.admin.passwordHash))) {
     return response(403, { ok: false, field: "currentPassword", error: "The current password is incorrect." });
   }
   if (newPassword && newPassword.length < 12) {
@@ -110,6 +110,9 @@ export async function POST(req: Request) {
   }
 
   const passwordChanged = Boolean(newPassword);
+  // Hash outside the transaction: scrypt is CPU-intensive and must not run
+  // while holding an open database transaction.
+  const newPasswordHash = passwordChanged ? await hashPassword(newPassword) : null;
   try {
     await db.transaction(async (tx) => {
       await tx
@@ -118,7 +121,7 @@ export async function POST(req: Request) {
           fullName,
           username,
           email,
-          ...(passwordChanged ? { passwordHash: hashPassword(newPassword) } : {}),
+          ...(newPasswordHash ? { passwordHash: newPasswordHash } : {}),
           updatedAt: new Date(),
         })
         .where(eq(adminUsers.id, ctx.admin.id));
