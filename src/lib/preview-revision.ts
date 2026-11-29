@@ -132,6 +132,45 @@ export type BatchConflictResponse = {
   staleApplicationCodes?: string[];
 };
 
+export type StrictTemplateVersionResult =
+  | { ok: true; version: number }
+  | { ok: false; code: "invalid_template_version"; error: string };
+
+const DECIMAL_INTEGER = /^\d+$/;
+
+/**
+ * Strictly parse a template-version query parameter.
+ *
+ * Rejects: null, empty string, whitespace-only, fractional values,
+ * trailing characters, scientific notation, negative values, zero,
+ * and unsafe integers.
+ */
+export function parseStrictTemplateVersion(raw: string | null): StrictTemplateVersionResult {
+  if (raw === null || raw === "") {
+    return {
+      ok: false,
+      code: "invalid_template_version",
+      error: "A template version is required to generate a card preview.",
+    };
+  }
+  if (!DECIMAL_INTEGER.test(raw)) {
+    return {
+      ok: false,
+      code: "invalid_template_version",
+      error: "Template version must be a positive whole number.",
+    };
+  }
+  const version = Number(raw);
+  if (!Number.isSafeInteger(version) || version <= 0) {
+    return {
+      ok: false,
+      code: "invalid_template_version",
+      error: "Template version must be a positive whole number.",
+    };
+  }
+  return { ok: true, version };
+}
+
 /**
  * Classify an HTTP 409 batch-creation response so the client can distinguish
  * a genuine stale-preview conflict from other business conflicts (not approved,

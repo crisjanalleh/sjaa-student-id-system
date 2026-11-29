@@ -18,7 +18,7 @@ import {
 } from "@/lib/request";
 import { cleanText, hasErrors, validateApplicationFields } from "@/lib/validate";
 import { isDuplicateEntry } from "@/lib/db-errors";
-import { computePreviewRevision, deriveEffectiveProfile, validateEffectiveProfile } from "@/lib/preview-revision";
+import { computePreviewRevision, deriveEffectiveProfile, parseStrictTemplateVersion, validateEffectiveProfile } from "@/lib/preview-revision";
 import { getTemplateConfig, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
 
 export const runtime = "nodejs";
@@ -48,27 +48,15 @@ export async function GET(
   const requestedTrackStrand = url.searchParams.get("trackStrand") || undefined;
   const expectedTemplateVersionRaw = url.searchParams.get("templateVersion");
 
-  let expectedTemplateVersionNum: number | undefined;
-  if (expectedTemplateVersionRaw === null || expectedTemplateVersionRaw === "") {
+  const parsedVersion = parseStrictTemplateVersion(expectedTemplateVersionRaw);
+  if (!parsedVersion.ok) {
     return json(422, {
       ok: false,
-      code: "invalid_template_version",
-      error: "A template version is required to generate a card preview.",
+      code: parsedVersion.code,
+      error: parsedVersion.error,
     });
   }
-  expectedTemplateVersionNum = Number.parseInt(expectedTemplateVersionRaw, 10);
-  if (
-    !Number.isFinite(expectedTemplateVersionNum) ||
-    !Number.isInteger(expectedTemplateVersionNum) ||
-    expectedTemplateVersionNum <= 0 ||
-    !Number.isSafeInteger(expectedTemplateVersionNum)
-  ) {
-    return json(422, {
-      ok: false,
-      code: "invalid_template_version",
-      error: "Template version must be a positive whole number.",
-    });
-  }
+  const expectedTemplateVersionNum = parsedVersion.version;
 
   const [app] = await db
     .select({

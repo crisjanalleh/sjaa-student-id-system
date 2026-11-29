@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  deriveEffectiveProfile,
-  validateEffectiveProfile,
-  computePreviewRevision,
-  type PreviewRevisionInput,
-  type BatchConflictClassification,
   classifyBatchConflict,
+  computePreviewRevision,
+  deriveEffectiveProfile,
+  parseStrictTemplateVersion,
+  type BatchConflictClassification,
+  type PreviewRevisionInput,
+  validateEffectiveProfile,
 } from "../src/lib/preview-revision";
 import type { AdminTemplateConfig, CardValidationSnapshot } from "@/db/schema";
 import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
@@ -325,70 +326,85 @@ test("review invalidation when revision changes (simulated)", () => {
 });
 
 /* ========================================================================
-   7. Strict template version validation (pure logic)
+   7. Strict template version validation (production parser)
    ======================================================================== */
 
-function validateTemplateVersion(raw: unknown): { valid: boolean; code?: string; error?: string } {
-  if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0 || !Number.isSafeInteger(raw)) {
-    return {
-      valid: false,
-      code: "invalid_template_version",
-      error: "Template version must be a positive whole number.",
-    };
-  }
-  return { valid: true };
-}
-
-test("template version validation: missing (undefined)", () => {
-  const result = validateTemplateVersion(undefined);
-  assert.equal(result.valid, false);
+test("template version validation: missing query value (null)", () => {
+  const result = parseStrictTemplateVersion(null);
+  assert.equal(result.ok, false);
   assert.equal(result.code, "invalid_template_version");
 });
 
 test("template version validation: empty string", () => {
-  const result = validateTemplateVersion("");
-  assert.equal(result.valid, false);
+  const result = parseStrictTemplateVersion("");
+  assert.equal(result.ok, false);
   assert.equal(result.code, "invalid_template_version");
 });
 
-test("template version validation: malformed string", () => {
-  const result = validateTemplateVersion("abc");
-  assert.equal(result.valid, false);
+test("template version validation: whitespace-only", () => {
+  const result = parseStrictTemplateVersion("   ");
+  assert.equal(result.ok, false);
   assert.equal(result.code, "invalid_template_version");
 });
 
-test("template version validation: fractional", () => {
-  const result = validateTemplateVersion(1.5);
-  assert.equal(result.valid, false);
+test("template version validation: malformed characters", () => {
+  const result = parseStrictTemplateVersion("abc");
+  assert.equal(result.ok, false);
   assert.equal(result.code, "invalid_template_version");
 });
 
-test("template version validation: negative", () => {
-  const result = validateTemplateVersion(-1);
-  assert.equal(result.valid, false);
+test("template version validation: decimal value", () => {
+  const result = parseStrictTemplateVersion("1.5");
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: scientific notation", () => {
+  const result = parseStrictTemplateVersion("1e2");
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: negative value", () => {
+  const result = parseStrictTemplateVersion("-1");
+  assert.equal(result.ok, false);
   assert.equal(result.code, "invalid_template_version");
 });
 
 test("template version validation: zero", () => {
-  const result = validateTemplateVersion(0);
-  assert.equal(result.valid, false);
+  const result = parseStrictTemplateVersion("0");
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "invalid_template_version");
+});
+
+test("template version validation: trailing characters", () => {
+  const result = parseStrictTemplateVersion("1abc");
+  assert.equal(result.ok, false);
   assert.equal(result.code, "invalid_template_version");
 });
 
 test("template version validation: unsafe integer", () => {
-  const result = validateTemplateVersion(Number.MAX_SAFE_INTEGER + 1);
-  assert.equal(result.valid, false);
+  const result = parseStrictTemplateVersion("9007199254740992");
+  assert.equal(result.ok, false);
   assert.equal(result.code, "invalid_template_version");
 });
 
-test("template version validation: exact match", () => {
-  const result = validateTemplateVersion(1);
-  assert.equal(result.valid, true);
+test("template version validation: valid positive integer", () => {
+  const result = parseStrictTemplateVersion("1");
+  assert.equal(result.ok, true);
+  assert.equal(result.version, 1);
 });
 
-test("template version validation: large safe integer", () => {
-  const result = validateTemplateVersion(Number.MAX_SAFE_INTEGER);
-  assert.equal(result.valid, true);
+test("template version validation: valid large safe integer", () => {
+  const result = parseStrictTemplateVersion(String(Number.MAX_SAFE_INTEGER));
+  assert.equal(result.ok, true);
+  assert.equal(result.version, Number.MAX_SAFE_INTEGER);
+});
+
+test("template version validation: valid multi-digit integer", () => {
+  const result = parseStrictTemplateVersion("25");
+  assert.equal(result.ok, true);
+  assert.equal(result.version, 25);
 });
 
 /* ========================================================================
