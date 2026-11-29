@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { SAMPLE_CARD_DATA, ScaledIdCard } from "@/components/id-card";
 import SelectField from "@/components/select-field";
-import type { AdminTemplateConfig, CardDesignSettings } from "@/db/schema";
+import type { AdminTemplateConfig, CardDesignSettings, CardValidationSnapshot } from "@/db/schema";
 import { DEFAULT_CARD_DESIGN } from "@/lib/card-design";
 import {
   AUTO_SCHOOL_YEAR,
@@ -21,11 +21,13 @@ function ResponsiveCardPreview({
   variant,
   template,
   gradeLevel,
+  validations,
   className = "",
 }: {
   variant: "front" | "back";
   template: AdminTemplateConfig;
   gradeLevel: string;
+  validations?: readonly CardValidationSnapshot[];
   className?: string;
 }) {
   const stage = useRef<HTMLDivElement>(null);
@@ -47,7 +49,7 @@ function ResponsiveCardPreview({
 
   return (
     <div ref={stage} className={`flex w-full min-w-0 items-center justify-center overflow-hidden py-1 ${className}`} style={{ minHeight: cardHeightMm * 3.7795 * scale + 8 }}>
-      <ScaledIdCard scale={scale} variant={variant} data={{ ...SAMPLE_CARD_DATA, gradeLevel }} template={template} />
+      <ScaledIdCard scale={scale} variant={variant} data={{ ...SAMPLE_CARD_DATA, gradeLevel }} template={template} validations={validations} />
     </div>
   );
 }
@@ -59,6 +61,43 @@ const withFixedFields = (v: Values): Values => ({
   showTrackStrand: true,
   showEmergencyContact: true,
 });
+
+type ValidationScenario = "none" | "first" | "second" | "both";
+
+const SCENARIO_LABELS: Record<ValidationScenario, string> = {
+  none: "No marks",
+  first: "First semester",
+  second: "Second semester",
+  both: "Both semesters",
+};
+
+function sampleValidationRecords(
+  schoolYear: string,
+  scenario: ValidationScenario,
+): CardValidationSnapshot[] {
+  const records: CardValidationSnapshot[] = [];
+  if (scenario === "first" || scenario === "both") {
+    records.push({
+      academicTermId: 0,
+      schoolYear,
+      semester: "first",
+      status: "validated",
+      source: "digital",
+      physicalValidatedOn: null,
+    });
+  }
+  if (scenario === "second" || scenario === "both") {
+    records.push({
+      academicTermId: 0,
+      schoolYear,
+      semester: "second",
+      status: "validated",
+      source: "digital",
+      physicalValidatedOn: null,
+    });
+  }
+  return records;
+}
 
 export default function TemplateEditor({
   initial,
@@ -76,6 +115,7 @@ export default function TemplateEditor({
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [previewLevel, setPreviewLevel] = useState<"shs" | "jhs">("shs");
+  const [validationScenario, setValidationScenario] = useState<ValidationScenario>("none");
   const previewGrade = previewLevel === "shs" ? "Grade 11" : "Grade 9";
   const [version, setVersion] = useState(initialVersion);
   const [savedSnapshot, setSavedSnapshot] = useState(() => JSON.stringify(withFixedFields(initial)));
@@ -455,6 +495,9 @@ export default function TemplateEditor({
                 <p className="text-muted mt-1.5 text-xs leading-relaxed">
                   Sample data shown for layout only — actual records are never rendered here.
                 </p>
+                <p className="text-muted mt-0.5 text-xs leading-relaxed">
+                  Sample validation marks — demonstration only. These are not actual student records.
+                </p>
               </div>
 
               <div
@@ -478,6 +521,29 @@ export default function TemplateEditor({
                   </button>
                 ))}
               </div>
+
+              <div
+                className="mx-auto flex gap-1 rounded-full border border-[var(--line)] bg-[var(--elevated)] p-1"
+                role="group"
+                aria-label="Validation preview scenario"
+              >
+                {Object.entries(SCENARIO_LABELS).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={validationScenario === value}
+                    className={`min-w-[7rem] rounded-full px-3 py-1.5 text-center text-xs font-semibold transition-colors duration-300 ${
+                      validationScenario === value
+                        ? "bg-[var(--accent-fill)] text-white shadow-sm"
+                        : "text-muted hover:text-[var(--ink)]"
+                    }`}
+                    onClick={() => setValidationScenario(value as ValidationScenario)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="id-preview-stage p-5">
@@ -495,10 +561,11 @@ export default function TemplateEditor({
                     </figcaption>
                     <div className="flex flex-1 items-center justify-center">
                       <ResponsiveCardPreview
-                        key={`${face.variant}-${previewLevel}`}
+                        key={`${face.variant}-${previewLevel}-${validationScenario}`}
                         variant={face.variant}
                         template={values}
                         gradeLevel={previewGrade}
+                        validations={sampleValidationRecords(values.schoolYear, validationScenario)}
                         className="id-preview-swap"
                       />
                     </div>
