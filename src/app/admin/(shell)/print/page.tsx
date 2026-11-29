@@ -61,6 +61,7 @@ export default async function PrintSelectPage({
     getTemplateConfig(),
   ]);
   const template = normalizeTemplateSnapshot(templateSnapshot(templateRow));
+  const templateVersion = templateRow.version;
   const totalPages = Math.max(1, Math.ceil(Number(totalApproved) / PAGE_SIZE));
   const summaryById = new Map(summaries.map((entry) => [entry.batchId, entry]));
   const page = Math.min(requestedPage, totalPages);
@@ -217,6 +218,7 @@ export default async function PrintSelectPage({
           applications={serialized}
           csrfToken={ctx!.csrfToken}
           template={template}
+          templateVersion={templateVersion}
         />
         {Number(totalApproved) > 0 && (
           <Pager

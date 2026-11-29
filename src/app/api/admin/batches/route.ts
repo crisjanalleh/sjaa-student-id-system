@@ -11,6 +11,7 @@ import {
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
 import { newBatchCode } from "@/lib/crypto";
+import { computePreviewRevision } from "@/lib/preview-revision";
 import { createPrintCardSnapshot, type ConfirmedValidationSnapshot } from "@/lib/id-card-snapshot";
 import { isValidIssuanceAcademicProfile, type IssuanceAcademicProfile } from "@/lib/issuance-profile";
 import {
@@ -18,7 +19,7 @@ import {
   readJsonObjectBounded,
   RequestBodyTooLargeError,
 } from "@/lib/request";
-import { getTemplateConfig, templateSnapshot } from "@/lib/template";
+import { getTemplateConfig, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -97,19 +98,39 @@ export async function POST(req: Request) {
     return json(422, { ok: false, error: "Confirm the current academic profile for every selected student." });
   }
 
+  const previewRevisionsRaw = body.previewRevisions;
+  if (!previewRevisionsRaw || typeof previewRevisionsRaw !== "object" || Array.isArray(previewRevisionsRaw)) {
+    return json(422, { ok: false, error: "Preview revisions are required for every selected student." });
+  }
+  const previewRevisions = new Map<number, string>();
+  for (const id of ids) {
+    const revision = (previewRevisionsRaw as Record<string, unknown>)[String(id)];
+    if (typeof revision !== "string" || revision.length === 0) {
+      return json(422, {
+        ok: false,
+        error: "Missing preview revision for one or more students. Refresh the preview and try again.",
+      });
+    }
+    previewRevisions.set(id, revision);
+  }
+
   const ip = clientIp(req);
 
   // Deadlocks / lock timeouts are expected when admins create batches at the same time; retry briefly.
   let txResult: Awaited<ReturnType<typeof createBatch>>;
   try {
-    txResult = await withRetry(() => createBatch(ids, profiles, ctx.admin.id, ip));
+    txResult = await withRetry(() => createBatch(ids, profiles, previewRevisions, ctx.admin.id, ip));
   } catch (caught) {
     console.error("batch creation failed", caught);
     return json(503, { ok: false, error: "The database was busy and the batch was not created. Nothing was changed. Please try again." });
   }
 
   if ("error" in txResult) {
-    return json(409, { ok: false, error: txResult.error });
+    return json(409, {
+      ok: false,
+      error: txResult.error,
+      staleApplicationCodes: txResult.staleApplicationCodes,
+    });
   }
 
   return json(201, {
@@ -134,6 +155,7 @@ async function withRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
 async function createBatch(
   ids: number[],
   profiles: Map<number, IssuanceAcademicProfile>,
+  previewRevisions: Map<number, string>,
   adminId: number,
   ip: string | null,
 ) {
@@ -187,6 +209,48 @@ async function createBatch(
       const current = validationsByApplication.get(validation.applicationId) ?? [];
       current.push(validation);
       validationsByApplication.set(validation.applicationId, current);
+    }
+
+    // Preview revision consistency check — must pass before any batch record is written.
+    const normalizedTemplate = normalizeTemplateSnapshot(templateSnapshot(template));
+    const staleCodes: string[] = [];
+    for (const r of rows) {
+      const submittedRevision = previewRevisions.get(r.id);
+      const expectedRevision = computePreviewRevision({
+        applicationId: r.id,
+        applicationCode: r.applicationCode,
+        studentIdNumber: r.studentIdNumber,
+        firstName: r.firstName,
+        middleName: r.middleName,
+        lastName: r.lastName,
+        suffix: r.suffix,
+        emergencyContactName: r.emergencyContactName,
+        emergencyContactPhone: r.emergencyContactPhone,
+        address: r.address,
+        studentSignatureDataUrl: r.studentSignatureDataUrl,
+        photoStorageKey: r.photoStorageKey,
+        validations: (validationsByApplication.get(r.id) ?? []).map((v) => ({
+          academicTermId: v.academicTermId,
+          schoolYear: v.schoolYear,
+          semester: v.semester,
+          status: v.status,
+          source: v.source,
+          physicalValidatedOn: v.physicalValidatedOn,
+          gradeLevelAtValidation: v.gradeLevelAtValidation,
+          trackStrandAtValidation: v.trackStrandAtValidation,
+        })),
+        template: { ...normalizedTemplate, version: template.version },
+        profile: profiles.get(r.id)!,
+      });
+      if (submittedRevision !== expectedRevision) {
+        staleCodes.push(r.applicationCode);
+      }
+    }
+    if (staleCodes.length > 0) {
+      return {
+        error: `One or more records changed after preview. Please refresh and re-review: ${staleCodes.slice(0, 5).join(", ")}${staleCodes.length > 5 ? "…" : ""}`,
+        staleApplicationCodes: staleCodes,
+      };
     }
 
     const batchCode = newBatchCode();

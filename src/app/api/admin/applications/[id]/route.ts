@@ -18,6 +18,9 @@ import {
 } from "@/lib/request";
 import { cleanText, hasErrors, validateApplicationFields } from "@/lib/validate";
 import { isDuplicateEntry } from "@/lib/db-errors";
+import { computePreviewRevision } from "@/lib/preview-revision";
+import { getTemplateConfig, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
+import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,8 +44,13 @@ export async function GET(
     return json(400, { ok: false, error: "Invalid application id." });
   }
 
+  const url = new URL(req.url);
+  const requestedGradeLevel = url.searchParams.get("gradeLevel") || undefined;
+  const requestedTrackStrand = url.searchParams.get("trackStrand") || undefined;
+
   const [app] = await db
     .select({
+      id: studentApplications.id,
       applicationCode: studentApplications.applicationCode,
       studentIdNumber: studentApplications.studentIdNumber,
       firstName: studentApplications.firstName,
@@ -67,6 +75,7 @@ export async function GET(
 
   const validationRows = await db
     .select({
+      academicTermId: studentTermValidations.academicTermId,
       schoolYear: academicTerms.schoolYear,
       semester: academicTerms.semester,
       status: studentTermValidations.status,
@@ -79,10 +88,40 @@ export async function GET(
     .innerJoin(academicTerms, eq(academicTerms.id, studentTermValidations.academicTermId))
     .where(eq(studentTermValidations.studentApplicationId, id));
 
+  const profile: IssuanceAcademicProfile = {
+    gradeLevel: requestedGradeLevel ?? app.gradeLevel,
+    trackStrand:
+      app.gradeLevel === "Grade 11" || app.gradeLevel === "Grade 12"
+        ? (requestedTrackStrand ?? app.trackStrand ?? null)
+        : null,
+  };
+
+  const templateRow = await getTemplateConfig();
+  const template = normalizeTemplateSnapshot(templateSnapshot(templateRow));
+
+  const revision = computePreviewRevision({
+    applicationId: app.id,
+    applicationCode: app.applicationCode,
+    studentIdNumber: app.studentIdNumber,
+    firstName: app.firstName,
+    middleName: app.middleName,
+    lastName: app.lastName,
+    suffix: app.suffix,
+    emergencyContactName: app.emergencyContactName,
+    emergencyContactPhone: app.emergencyContactPhone,
+    address: app.address,
+    studentSignatureDataUrl: app.studentSignatureDataUrl,
+    photoStorageKey: app.photoStorageKey,
+    validations: validationRows,
+    template: { ...template, version: templateRow.version },
+    profile,
+  });
+
   return json(200, {
     ok: true,
     application: app,
     validations: validationRows,
+    revision,
   });
 }
 
