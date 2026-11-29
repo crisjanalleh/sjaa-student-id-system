@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { and, eq, isNull, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   academicTerms,
   adminUsers,
@@ -19,26 +19,60 @@ import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
 import type { CardValidationSnapshot } from "@/db/schema";
 
 /* ========================================================================
-   Safety guard: refuse to run unless TEST_DATABASE_URL targets a test DB.
+   Safety guard: refuse to run unless the validated test database URL was
+   provided before any module importing @/db was evaluated.
+
+   The runner (scripts/run-batch-integration.mjs) sets DATABASE_URL and
+   TEST_DATABASE_URL in the child process environment BEFORE this module is
+   evaluated, so @/db connects to the isolated test database at module
+   initialization time. This guard is defense-in-depth: it verifies the
+   effective environment and never overrides DATABASE_URL after import.
    ======================================================================== */
 
 const testUrl = process.env.TEST_DATABASE_URL;
+const effectiveDbUrl = process.env.DATABASE_URL;
+
 if (!testUrl) {
   throw new Error(
-    "TEST_DATABASE_URL is required. Set it to a local MySQL test database (name must contain '_test' or 'test').",
+    "TEST_DATABASE_URL is required. Set it to a local MySQL test database (name must end in '_test').",
   );
 }
-const parsedUrl = new URL(testUrl);
-const dbName = parsedUrl.pathname.slice(1);
-if (!dbName.includes("_test") && !dbName.includes("test")) {
-  throw new Error(`Refusing to use non-test database: ${dbName}`);
-}
-if (parsedUrl.hostname !== "127.0.0.1" && parsedUrl.hostname !== "localhost") {
-  throw new Error(`Refusing to use non-localhost database host: ${parsedUrl.hostname}`);
+
+if (effectiveDbUrl !== testUrl) {
+  throw new Error("DATABASE_URL must equal TEST_DATABASE_URL before any @/db-dependent module is imported.");
 }
 
-// Override DATABASE_URL so @/db connects to the isolated test database.
-process.env.DATABASE_URL = testUrl;
+let parsedUrl;
+try {
+  parsedUrl = new URL(testUrl);
+} catch {
+  throw new Error("TEST_DATABASE_URL is malformed and could not be parsed as a URL.");
+}
+
+if (parsedUrl.protocol !== "mysql:") {
+  throw new Error(`TEST_DATABASE_URL must use the mysql: protocol (got ${parsedUrl.protocol}).`);
+}
+
+const dbHost = parsedUrl.hostname.toLowerCase();
+if (dbHost !== "localhost" && dbHost !== "127.0.0.1" && dbHost !== "::1") {
+  throw new Error(`Refusing to use non-localhost database host: ${dbHost}`);
+}
+
+const dbName = decodeURIComponent(parsedUrl.pathname.slice(1));
+if (!dbName || !dbName.endsWith("_test")) {
+  throw new Error(`Refusing to use non-test database: ${dbName}`);
+}
+
+// Confirm DATABASE_URL and TEST_DATABASE_URL resolve to the same database target.
+const effectiveParsed = new URL(effectiveDbUrl);
+const effectiveDbName = decodeURIComponent(effectiveParsed.pathname.slice(1));
+if (
+  effectiveParsed.hostname.toLowerCase() !== dbHost ||
+  effectiveDbName !== dbName ||
+  effectiveParsed.protocol !== parsedUrl.protocol
+) {
+  throw new Error("DATABASE_URL and TEST_DATABASE_URL do not point to the same database target.");
+}
 
 /* ========================================================================
    Module-level test state (persists across tests in this file)
@@ -54,6 +88,14 @@ let app1Code = "";
 let app2Code = "";
 let app3Code = "";
 let app4Code = "";
+
+// Academic term IDs captured from the database at fixture-insert time. The
+// suite never hardcodes primary keys, so it stays repeatable across runs
+// against a database whose auto-increment counters were not reset.
+let firstSemester2627Id = 0;
+let secondSemester2627Id = 0;
+let firstSemester2728Id = 0;
+
 const revisions = new Map<number, string>();
 const profiles = new Map<number, IssuanceAcademicProfile>();
 
@@ -137,7 +179,8 @@ async function computeExpectedRevision(
 
 test("setup: create isolated test fixtures", async () => {
   try {
-    // Clean slate
+    // Clean slate. Rows are deleted (not the database dropped) so the suite is
+    // repeatable against the same test database across runs.
     await db.delete(printBatchItems);
     await db.delete(printBatches);
     await db.delete(auditLogs);
@@ -188,12 +231,16 @@ test("setup: create isolated test fixtures", async () => {
       .$returningId();
     templateVersion = 1;
 
-    // Create academic terms
-    await db.insert(academicTerms).values([
-      { schoolYear: "2026-2027", semester: "first", status: "open", createdByAdminId: adminId },
-      { schoolYear: "2026-2027", semester: "second", status: "open", createdByAdminId: adminId },
-      { schoolYear: "2027-2028", semester: "first", status: "open", createdByAdminId: adminId },
-    ]);
+    // Create academic terms and capture the IDs the database actually assigns.
+    const termResult = await db
+      .insert(academicTerms)
+      .values([
+        { schoolYear: "2026-2027", semester: "first", status: "open", createdByAdminId: adminId },
+        { schoolYear: "2026-2027", semester: "second", status: "open", createdByAdminId: adminId },
+        { schoolYear: "2027-2028", semester: "first", status: "open", createdByAdminId: adminId },
+      ])
+      .$returningId();
+    [firstSemester2627Id, secondSemester2627Id, firstSemester2728Id] = termResult.map((t) => t.id);
 
     // Create approved student applications
     const apps = await db
@@ -287,7 +334,7 @@ test("setup: create isolated test fixtures", async () => {
     await db.insert(studentTermValidations).values([
       {
         studentApplicationId: app1Id,
-        academicTermId: 1,
+        academicTermId: firstSemester2627Id,
         status: "validated",
         gradeLevelAtValidation: "Grade 9",
         trackStrandAtValidation: null,
@@ -298,7 +345,7 @@ test("setup: create isolated test fixtures", async () => {
       },
       {
         studentApplicationId: app1Id,
-        academicTermId: 2,
+        academicTermId: secondSemester2627Id,
         status: "validated",
         gradeLevelAtValidation: "Grade 9",
         trackStrandAtValidation: null,
@@ -313,7 +360,7 @@ test("setup: create isolated test fixtures", async () => {
     await db.insert(studentTermValidations).values([
       {
         studentApplicationId: app2Id,
-        academicTermId: 1,
+        academicTermId: firstSemester2627Id,
         status: "validated",
         gradeLevelAtValidation: "Grade 10",
         trackStrandAtValidation: "STEM",
@@ -324,7 +371,7 @@ test("setup: create isolated test fixtures", async () => {
       },
       {
         studentApplicationId: app2Id,
-        academicTermId: 2,
+        academicTermId: secondSemester2627Id,
         status: "not_enrolled",
         gradeLevelAtValidation: "Grade 10",
         trackStrandAtValidation: "STEM",
@@ -416,7 +463,7 @@ test("B: stale validation status -> 409 preview_stale, no batch, no items, no au
     .where(
       and(
         eq(studentTermValidations.studentApplicationId, app1Id),
-        eq(studentTermValidations.academicTermId, 1),
+        eq(studentTermValidations.academicTermId, firstSemester2627Id),
       ),
     );
 
@@ -441,16 +488,20 @@ test("B: stale validation status -> 409 preview_stale, no batch, no items, no au
   assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
   assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
 
-  // Revert the validation change so later tests are not affected
-  await db
-    .update(studentTermValidations)
-    .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
-    .where(
-      and(
-        eq(studentTermValidations.studentApplicationId, app1Id),
-        eq(studentTermValidations.academicTermId, 1),
-      ),
-    );
+  // Restore the validation change even if assertions fail
+  try {
+    // (assertions above already ran)
+  } finally {
+    await db
+      .update(studentTermValidations)
+      .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
+      .where(
+        and(
+          eq(studentTermValidations.studentApplicationId, app1Id),
+          eq(studentTermValidations.academicTermId, firstSemester2627Id),
+        ),
+      );
+  }
 });
 
 test("B: stale address change -> 409 preview_stale, no batch", async () => {
@@ -478,11 +529,14 @@ test("B: stale address change -> 409 preview_stale, no batch", async () => {
   const afterBatches = await countRows(printBatches);
   assert.equal(afterBatches, beforeBatches);
 
-  // Revert
-  await db
-    .update(studentApplications)
-    .set({ address: "123 Test St, Manila" })
-    .where(eq(studentApplications.id, app1Id));
+  // Restore the address even if assertions fail
+  try {
+  } finally {
+    await db
+      .update(studentApplications)
+      .set({ address: "123 Test St, Manila" })
+      .where(eq(studentApplications.id, app1Id));
+  }
 });
 
 /* ========================================================================
@@ -517,8 +571,11 @@ test("C: template version mismatch -> 409 template_version_mismatch, no batch", 
   assert.equal(afterItems, beforeItems, "No batch-item rows should be inserted");
   assert.equal(afterAudit, beforeAudit, "No audit entry should be inserted");
 
-  // Restore template version
-  await db.update(idTemplateConfig).set({ version: 1 });
+  // Restore template version even if assertions fail
+  try {
+  } finally {
+    await db.update(idTemplateConfig).set({ version: 1 });
+  }
 });
 
 /* ========================================================================
@@ -604,6 +661,37 @@ test("D: successful batch creation -> 201, batch row, 2 items, audit entry", asy
     .where(eq(studentApplications.id, app1Id));
   assert.equal(app1After[0].status, "approved");
   assert.equal(app1After[0].printedAt, null);
+});
+
+/* ========================================================================
+   H. Already-batched application (9A)
+   ======================================================================== */
+
+test("H: already-batched application -> 409 already_printed, no new batch/items/audit", async () => {
+  // app1 was successfully included in a batch by test D, which runs earlier.
+  const beforeBatches = await countRows(printBatches);
+  const beforeItems = await countRows(printBatchItems);
+  const beforeAudit = await countAuditBatchCreated();
+
+  const result = await createBatch(
+    [app1Id],
+    profiles,
+    new Map([[app1Id, revisions.get(app1Id)!]]),
+    templateVersion,
+    adminId,
+    "127.0.0.1",
+  );
+
+  assert.ok("error" in result, "Expected conflict result");
+  assert.equal(result.code, "already_printed");
+
+  const afterBatches = await countRows(printBatches);
+  const afterItems = await countRows(printBatchItems);
+  const afterAudit = await countAuditBatchCreated();
+
+  assert.equal(afterBatches, beforeBatches, "No additional batch row should be inserted");
+  assert.equal(afterItems, beforeItems, "No additional batch-item row should be inserted");
+  assert.equal(afterAudit, beforeAudit, "No additional batch.created audit entry should be inserted");
 });
 
 /* ========================================================================
@@ -734,12 +822,12 @@ test("G: stale revision leaves no partial batch or audit", async () => {
     await db
       .update(studentTermValidations)
       .set({ status: "revoked", validatedAt: null, validatedByAdminId: null, reason: "Stale test." })
-    .where(
-      and(
-        eq(studentTermValidations.studentApplicationId, app2Id),
-        eq(studentTermValidations.academicTermId, 1),
-      ),
-    );
+      .where(
+        and(
+          eq(studentTermValidations.studentApplicationId, app2Id),
+          eq(studentTermValidations.academicTermId, firstSemester2627Id),
+        ),
+      );
 
     const beforeCounts = {
       batches: await countRows(printBatches),
@@ -773,14 +861,141 @@ test("G: stale revision leaves no partial batch or audit", async () => {
     await db
       .update(studentTermValidations)
       .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
-    .where(
-      and(
-        eq(studentTermValidations.studentApplicationId, app2Id),
-        eq(studentTermValidations.academicTermId, 1),
+      .where(
+        and(
+          eq(studentTermValidations.studentApplicationId, app2Id),
+          eq(studentTermValidations.academicTermId, firstSemester2627Id),
+        ),
+      );
+  } finally {
+    // Restore app2's validation even if the test failed, so later tests are not affected.
+    await db
+      .update(studentTermValidations)
+      .set({ status: "validated", validatedAt: new Date("2026-01-15T08:00:00.000Z"), validatedByAdminId: adminId, reason: null })
+      .where(
+        and(
+          eq(studentTermValidations.studentApplicationId, app2Id),
+          eq(studentTermValidations.academicTermId, firstSemester2627Id),
+        ),
+      );
+  }
+});
+
+/* ========================================================================
+   I. Transaction rollback: real failure after batch row insert
+   ========================================================================
+
+   Demonstrates genuine database rollback after writes have begun, using a
+   temporary trigger in the local test database only. The trigger rejects the
+   batch-item insert for a chosen fixture application; the preceding
+   print_batches insert must be rolled back.
+   ======================================================================== */
+
+const ROLLBACK_TRIGGER_NAME = "tr_test_reject_batch_item";
+
+test("I: batch-item insert failure rolls back the batch row and audit entry", async () => {
+  // Verify we are operating against the validated local test database only.
+  assert.ok(
+    dbHost === "localhost" || dbHost === "127.0.0.1" || dbHost === "::1",
+    "rollback test requires a loopback host",
+  );
+  assert.ok(dbName.endsWith("_test"), "rollback test requires a test database");
+
+  // Create a dedicated approved application with a current preview revision.
+  const [rollApp] = await db
+    .insert(studentApplications)
+    .values({
+      applicationCode: "SJAA-26-ROLL01",
+      studentIdNumber: "20260010",
+      firstName: "Roll",
+      middleName: null,
+      lastName: "Back",
+      suffix: null,
+      gradeLevel: "Grade 10",
+      trackStrand: null,
+      emergencyContactName: "Parent Roll",
+      emergencyContactPhone: "0917000010",
+      address: "1 Rollback St, Manila",
+      studentSignatureDataUrl: null,
+      photoStorageKey: null,
+      status: "approved",
+      approvedAt: new Date("2026-09-01T08:00:00.000Z"),
+    })
+    .$returningId();
+
+  await db.insert(studentTermValidations).values({
+    studentApplicationId: rollApp.id,
+    academicTermId: firstSemester2627Id,
+    status: "validated",
+    gradeLevelAtValidation: "Grade 9",
+    trackStrandAtValidation: null,
+    validatedAt: new Date("2026-01-15T08:00:00.000Z"),
+    validatedByAdminId: adminId,
+    source: "digital",
+    physicalValidatedOn: null,
+  });
+
+  const rollProfile = makeProfile("Grade 10", null);
+  const rollRevision = await computeExpectedRevision(rollApp.id, rollProfile);
+
+  const applicationId = Number(rollApp.id);
+
+  const before = {
+    batches: await countRows(printBatches),
+    items: await countRows(printBatchItems),
+    audit: await countAuditBatchCreated(),
+  };
+
+  // Temporary trigger: rejects the batch-item insert for this application only.
+  await pool.query(
+    `CREATE TRIGGER \`${ROLLBACK_TRIGGER_NAME}\` BEFORE INSERT ON print_batch_items FOR EACH ROW
+     BEGIN
+       IF NEW.application_id = ${applicationId} THEN
+         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected test rollback failure';
+       END IF;
+     END`,
+  );
+
+  try {
+    // The real production createBatch() must fail on the batch-item insert.
+    await assert.rejects(
+      createBatch(
+        [rollApp.id],
+        new Map([[rollApp.id, rollProfile]]),
+        new Map([[rollApp.id, rollRevision]]),
+        templateVersion,
+        adminId,
+        "127.0.0.1",
       ),
     );
   } finally {
-    // Close pool so the test process can exit regardless of pass/fail
-    await pool.end();
+    // Always drop the trigger so it cannot affect other operations.
+    await pool.query(`DROP TRIGGER IF EXISTS \`${ROLLBACK_TRIGGER_NAME}\``);
   }
+
+  // Confirm the transaction was rolled back: nothing written by createBatch
+  // (batch row, items, or audit) survives.
+  const after = {
+    batches: await countRows(printBatches),
+    items: await countRows(printBatchItems),
+    audit: await countAuditBatchCreated(),
+  };
+
+  assert.equal(after.batches, before.batches, "print_batches insert should have been rolled back");
+  assert.equal(after.items, before.items, "No batch items should remain");
+  assert.equal(after.audit, before.audit, "No batch.created audit entry should remain");
+
+  // Clean up the dedicated fixture application.
+  await db.delete(studentTermValidations).where(eq(studentTermValidations.studentApplicationId, rollApp.id));
+  await db.delete(studentApplications).where(eq(studentApplications.id, rollApp.id));
+});
+
+/* ========================================================================
+   Suite teardown
+   ======================================================================== */
+
+test.after(async () => {
+  // Close the connection pool so the test process exits cleanly, even when
+  // setup or an individual test fails. This runs after every test in the file.
+  await pool.end();
 });

@@ -11,7 +11,7 @@ import {
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
 import { newBatchCode } from "@/lib/crypto";
-import { computePreviewRevision } from "@/lib/preview-revision";
+import { computePreviewRevision, parsePreviewRevisions } from "@/lib/preview-revision";
 import { createPrintCardSnapshot, type ConfirmedValidationSnapshot } from "@/lib/id-card-snapshot";
 import { isValidIssuanceAcademicProfile, type IssuanceAcademicProfile } from "@/lib/issuance-profile";
 import {
@@ -98,21 +98,11 @@ export async function POST(req: Request) {
     return json(422, { ok: false, error: "Confirm the current academic profile for every selected student." });
   }
 
-  const previewRevisionsRaw = body.previewRevisions;
-  if (!previewRevisionsRaw || typeof previewRevisionsRaw !== "object" || Array.isArray(previewRevisionsRaw)) {
-    return json(422, { ok: false, error: "Preview revisions are required for every selected student." });
+  const previewResult = parsePreviewRevisions(ids, body.previewRevisions);
+  if (!previewResult.ok) {
+    return json(422, { ok: false, error: previewResult.error });
   }
-  const previewRevisions = new Map<number, string>();
-  for (const id of ids) {
-    const revision = (previewRevisionsRaw as Record<string, unknown>)[String(id)];
-    if (typeof revision !== "string" || revision.length === 0) {
-      return json(422, {
-        ok: false,
-        error: "Missing preview revision for one or more students. Refresh the preview and try again.",
-      });
-    }
-    previewRevisions.set(id, revision);
-  }
+  const previewRevisions = previewResult.revisions;
 
   const expectedTemplateVersionRaw = body.templateVersion;
   let expectedTemplateVersion: number;

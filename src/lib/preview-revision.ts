@@ -139,6 +139,46 @@ export type StrictTemplateVersionResult =
 const DECIMAL_INTEGER = /^\d+$/;
 
 /**
+ * Pure parser for the batch-request preview-revisions map.
+ *
+ * Shared by the POST handler so there is a single implementation of request
+ * parsing. Returns the parsed revisions map on success, or a 422 error
+ * message when the map is missing or any selected student lacks a revision.
+ */
+export type ParsePreviewRevisionsResult =
+  | { ok: true; revisions: Map<number, string> }
+  | { ok: false; error: string };
+
+export function parsePreviewRevisions(
+  ids: number[],
+  previewRevisionsRaw: unknown,
+): ParsePreviewRevisionsResult {
+  if (
+    !previewRevisionsRaw ||
+    typeof previewRevisionsRaw !== "object" ||
+    Array.isArray(previewRevisionsRaw)
+  ) {
+    return {
+      ok: false,
+      error: "Preview revisions are required for every selected student.",
+    };
+  }
+  const revisions = new Map<number, string>();
+  const raw = previewRevisionsRaw as Record<string, unknown>;
+  for (const id of ids) {
+    const revision = raw[String(id)];
+    if (typeof revision !== "string" || revision.length === 0) {
+      return {
+        ok: false,
+        error: "Missing preview revision for one or more students. Refresh the preview and try again.",
+      };
+    }
+    revisions.set(id, revision);
+  }
+  return { ok: true, revisions };
+}
+
+/**
  * Strictly parse a template-version query parameter.
  *
  * Rejects: null, empty string, whitespace-only, fractional values,

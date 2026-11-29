@@ -20,9 +20,6 @@
     "paths": {
       "@/*": [
         "./src/*"
-      ],
-      "server-only": [
-        "./tests/integration/shims/server-only.ts"
       ]
     },
     "plugins": [
