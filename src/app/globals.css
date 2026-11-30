@@ -3521,14 +3521,16 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
   border-bottom: 1px solid var(--line);
 }
 
-/* Batch print review footer — persistent actions region */
+/* Batch print review footer — persistent actions region.
+   The generic .sjaa-modal-footer wrapper already supplies the surface
+   (background, top border, radius, padding). This element only lays out the
+   confirmation checkbox and action buttons. It must fill the wrapper width and
+   be allowed to shrink; otherwise its max-content width combined with the
+   wrapper's flex-end alignment pushes it (and the confirmation checkbox) off
+   the left edge, where the panel's overflow:hidden clips it. */
 .batch-print-review-footer {
-  flex-shrink: 0;
-  background: var(--card);
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 12px 12px;
-  margin: 0 -1px -1px -1px;
-  padding: 1rem 1.25rem;
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

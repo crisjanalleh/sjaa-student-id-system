@@ -1046,12 +1046,12 @@ export default function PrintSelect({
                       </p>
                     )}
                     {currentStudent && currentRevision && !currentIsReviewed && (
-                      <label className="batch-print-review-checkbox" onClick={(e) => { e.stopPropagation(); handleReviewToggle(currentStudent.id); }}>
+                      <label className="batch-print-review-checkbox">
                         <input
                           type="checkbox"
                           className="mt-0.5 h-4 w-4"
                           checked={currentIsReviewed}
-                          onChange={(event) => handleReviewToggle(currentStudent.id)}
+                          onChange={() => handleReviewToggle(currentStudent.id)}
                         />
                         <span>
                           I verified this student&apos;s displayed information, academic profile, emergency-contact details, and semester-validation history against official school records.

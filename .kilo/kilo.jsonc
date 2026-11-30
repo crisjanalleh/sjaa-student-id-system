@@ -1,0 +1,6 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "commit_message": {
+    "prompt": "Analyze the staged git diff and generate an accurate Conventional Commit message (`type(scope): subject`). Scale the message length strictly to the size and complexity of the changes:\n\n- Small changes (1–2 files, minor bug fixes, styling, or small tweaks): Output ONLY a single-line subject under 60 characters. Do NOT include a body.\n- Medium changes (3–5 files or a contained feature/refactor): Output a single-line subject followed by a blank line and 2–3 concise bullet points summarizing the key updates.\n- Large changes (6+ files, major features, or architectural updates): Output a single-line subject followed by a blank line and 4–6 concise bullet points grouping the main updates by area.\n\nRules:\n- Be direct, accurate, and specific about what changed.\n- Never write filler sentences, introductory fluff, or obvious explanations of standard code.\n- Return ONLY the raw commit message with no markdown code fences or extra commentary."
+  }
+}
