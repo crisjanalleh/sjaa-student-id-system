@@ -12,6 +12,31 @@ if (parsedUrl.protocol !== "mysql:") {
   throw new Error("DATABASE_URL must use the mysql:// protocol");
 }
 
+/**
+ * Parse a positive integer environment variable with a safe default. Throws a
+ * clear configuration error for invalid values so a misconfiguration fails fast
+ * at startup rather than silently degrading.
+ */
+function positiveIntEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new Error(`${name} must be a positive integer (got ${JSON.stringify(raw)}).`);
+  }
+  return n;
+}
+
+// Pool size and queue bound are PER APPLICATION PROCESS. They must be
+// coordinated with the database's total connection budget and any other
+// services sharing it. A finite queue makes overload fail promptly through the
+// existing route error handling instead of accumulating an unbounded driver
+// queue; it never silently retries writes (which could duplicate business
+// actions).
+const connectionLimit = positiveIntEnv("DB_POOL_SIZE", 30);
+const queueLimit = positiveIntEnv("DB_QUEUE_LIMIT", 100);
+const connectTimeout = positiveIntEnv("DB_CONNECT_TIMEOUT_MS", 10_000);
+
 const globalForDb = globalThis as typeof globalThis & {
   __sjaaMariaDbPool?: ReturnType<typeof createPool>;
 };
@@ -26,8 +51,9 @@ const pool =
     database: decodeURIComponent(parsedUrl.pathname.slice(1)),
     timezone: "Z",
     waitForConnections: true,
-    connectionLimit: Number(process.env.DB_POOL_SIZE) > 0 ? Number(process.env.DB_POOL_SIZE) : 30,
-    queueLimit: 0,
+    connectionLimit,
+    queueLimit,
+    connectTimeout,
   });
 
 if (!globalForDb.__sjaaMariaDbPool) {

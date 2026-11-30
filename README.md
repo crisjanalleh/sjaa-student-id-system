@@ -351,9 +351,16 @@ The deployment must provide:
   for the database, SMTP, session settings, and `APP_URL`. Never put `.env`,
   database credentials, mail app passwords, or real student records in GitHub.
 - `TRUSTED_PROXY=true` only if the hosting reverse proxy safely sets or
-  overwrites `X-Forwarded-For`. The submission limit defaults to 10 per
-  observed IP per hour; increase `RATE_LIMIT_SUBMISSIONS_PER_HOUR` if many
-  students share the school's public network address.
+  overwrites the client-IP header named by `TRUSTED_PROXY_HEADER`
+  (`cf-connecting-ip`, `x-real-ip`, or `x-forwarded-for`). The origin MUST be
+  reachable only through that trusted proxy — never directly — and the proxy
+  MUST overwrite/sanitize the header on every request. The submission limit
+  defaults to 10 per observed IP per hour; increase
+  `RATE_LIMIT_SUBMISSIONS_PER_HOUR` if many students share the school's public
+  network address. When `TRUSTED_PROXY=false` (local direct development) the
+  client IP is unavailable and per-IP quotas are skipped; production
+  deployments that depend on per-client identity must configure a trusted
+  proxy or security-sensitive endpoints fail closed.
 
 When the deployment provides a stable address (for example,
 `https://your-app.example.com`):
@@ -518,7 +525,15 @@ npm run test:email -- your-address@example.com
 - Keep `.env`, database backups, and student photos out of version control.
 - Keep `storage/` private and outside the public web root.
 - Set `TRUSTED_PROXY=true` only when deployed behind a trusted proxy configured
-  to set client IP headers correctly.
+  to set the client-IP header named by `TRUSTED_PROXY_HEADER` correctly, and
+  ensure the origin is not directly reachable around that proxy.
+- Size `DB_POOL_SIZE` and `DB_QUEUE_LIMIT` (per application process) within the
+  database's total connection budget. A finite `DB_QUEUE_LIMIT` makes overload
+  fail promptly instead of queuing without bound.
+- `INTAKE_CONCURRENCY` and `INTAKE_QUEUE` bound CPU/memory-heavy image
+  processing per Node.js process; a full gate sheds load with a retryable 503.
+  For multi-replica deployments, size each replica and coordinate the total
+  CPU/database budget, or add a shared concurrency limiter at the proxy layer.
 - Configure SMTP with credentials specifically intended for the application.
 - Use a maintained Node.js, MariaDB/MySQL, and dependency version before
   deploying publicly.

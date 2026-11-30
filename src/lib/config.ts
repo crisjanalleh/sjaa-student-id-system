@@ -10,6 +10,38 @@ function intEnv(name: string, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+/**
+ * The trusted client-IP header contract.
+ *
+ * `TRUSTED_PROXY` must be `true` only when the application origin is reachable
+ * exclusively through a trusted reverse proxy / Cloudflare edge that overwrites
+ * (sanitizes) the selected header on every request. `TRUSTED_PROXY_HEADER`
+ * names the single header that carries the real client IP. Supported values:
+ *
+ *   - `cf-connecting-ip`  (Cloudflare Tunnel / Cloudflare proxy)
+ *   - `x-real-ip`         (conventional reverse proxy that sets X-Real-IP)
+ *   - `x-forwarded-for`   (conventional reverse proxy; only the LAST hop is
+ *                          trusted, because a single trusted proxy appends the
+ *                          real peer last and earlier entries are client-
+ *                          controlled)
+ *
+ * When `TRUSTED_PROXY` is false (local direct development) the client IP is
+ * unavailable and callers receive the explicit `unknown` sentinel (see
+ * src/lib/request.ts). Production deployments that depend on per-client
+ * identity MUST configure a trusted proxy; otherwise security-sensitive
+ * endpoints fail closed.
+ */
+const TRUSTED_PROXY_HEADERS = ["cf-connecting-ip", "x-real-ip", "x-forwarded-for"] as const;
+type TrustedProxyHeader = (typeof TRUSTED_PROXY_HEADERS)[number];
+
+function trustedProxyHeaderEnv(): TrustedProxyHeader {
+  const raw = (process.env.TRUSTED_PROXY_HEADER || "x-forwarded-for").trim().toLowerCase();
+  if ((TRUSTED_PROXY_HEADERS as readonly string[]).includes(raw)) {
+    return raw as TrustedProxyHeader;
+  }
+  return "x-forwarded-for";
+}
+
 const DEV_SECRET =
   "dev-only-insecure-secret-set-APP_SECRET-in-production-0123456789abcdef";
 
@@ -32,6 +64,7 @@ export const config = {
   isDevSecret,
   isProduction: process.env.NODE_ENV === "production",
   trustedProxy: process.env.TRUSTED_PROXY === "true",
+  trustedProxyHeader: trustedProxyHeaderEnv(),
   secureCookies: appUrl.startsWith("https://"),
   sessionIdleMinutes: intEnv("SESSION_IDLE_TIMEOUT", 30),
   sessionAbsoluteHours: intEnv("SESSION_ABSOLUTE_TIMEOUT", 12),

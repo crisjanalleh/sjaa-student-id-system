@@ -1,25 +1,64 @@
+import { isIP } from "node:net";
 import { config } from "@/lib/config";
-import { isTunnelActive } from "@/lib/public-url";
 
+/**
+ * Sentinel returned when the client IP cannot be determined. In local direct
+ * development there is no reliable peer address, so callers receive this
+ * explicit value. Production deployments that rely on per-client identity MUST
+ * configure a trusted proxy (TRUSTED_PROXY=true + TRUSTED_PROXY_HEADER);
+ * security-sensitive endpoints treat `UNKNOWN_CLIENT_IP` as "unidentified" and
+ * fail closed rather than collapsing every client into one shared bucket.
+ */
+export const UNKNOWN_CLIENT_IP = "unknown";
+
+const MAX_HEADER_LEN = 64;
+
+/**
+ * Validate a single candidate client-IP token using Node's IP parser. Returns
+ * the normalized address (canonical form for IPv6) or null when the value is
+ * empty, overlong, malformed, or ambiguous (e.g. an IPv4-mapped form we do not
+ * accept as a distinct identity).
+ */
+export function normalizeClientIp(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const value = raw.trim();
+  if (!value || value.length > MAX_HEADER_LEN) return null;
+  const family = isIP(value);
+  if (family === 0) return null;
+  // Reject IPv4-mapped IPv6 (e.g. ::ffff:1.2.3.4): ambiguous identity that
+  // could be used to bypass per-IP buckets.
+  if (family === 6 && value.toLowerCase().startsWith("::ffff:")) return null;
+  return value;
+}
+
+/**
+ * Resolve the client IP under an explicit trusted-proxy contract.
+ *
+ * - When `TRUSTED_PROXY` is false (local direct dev), the peer address is not
+ *   trusted and `UNKNOWN_CLIENT_IP` is returned.
+ * - When `TRUSTED_PROXY` is true, only the configured `TRUSTED_PROXY_HEADER`
+ *   is read. For `x-forwarded-for` only the LAST comma-separated hop is used
+ *   (the single trusted proxy appends the real peer last; earlier entries are
+ *   client-controlled and MUST NOT be trusted). Malformed or spoofed values
+ *   yield `UNKNOWN_CLIENT_IP` rather than an attacker-chosen identity.
+ */
 export function clientIp(req: Request): string {
-  // Through the Cloudflare tunnel, every request originates from localhost, so
-  // the real student address is only available in Cloudflare's own header.
-  if (isTunnelActive()) {
-    const cf = req.headers.get("cf-connecting-ip");
-    if (cf) return cf.trim().slice(0, 64);
+  if (!config.trustedProxy) return UNKNOWN_CLIENT_IP;
+
+  const header = config.trustedProxyHeader;
+  const raw = req.headers.get(header);
+  if (header === "x-forwarded-for") {
+    // A single trusted proxy appends the real peer last.
+    const parts = (raw || "").split(",");
+    const last = parts[parts.length - 1];
+    return normalizeClientIp(last) ?? UNKNOWN_CLIENT_IP;
   }
-  if (config.trustedProxy) {
-    const fwd = req.headers.get("x-forwarded-for");
-    if (fwd) {
-      // A single trusted proxy appends the real peer last; earlier entries are client-controlled.
-      const parts = fwd.split(",");
-      const last = parts[parts.length - 1]?.trim();
-      if (last) return last.slice(0, 64);
-    }
-    const realIp = req.headers.get("x-real-ip");
-    if (realIp) return realIp.trim().slice(0, 64);
-  }
-  return "direct";
+  return normalizeClientIp(raw) ?? UNKNOWN_CLIENT_IP;
+}
+
+/** True when the request resolved to a real, usable client identity. */
+export function hasClientIdentity(ip: string): boolean {
+  return ip !== UNKNOWN_CLIENT_IP;
 }
 
 export class RequestBodyTooLargeError extends Error {
@@ -93,4 +132,24 @@ export async function readFormDataBounded(
 
 export function userAgent(req: Request): string {
   return (req.headers.get("user-agent") || "").slice(0, 300);
+}
+
+/**
+ * Build a consistent 429 response that always carries an accurate Retry-After
+ * header derived from the rate-limit result. `message` must never contain keys,
+ * IP addresses, usernames, or other sensitive state.
+ */
+export function tooManyRequests(
+  retryAfterSeconds: number,
+  message: string,
+): Response {
+  const seconds = Math.max(1, Math.ceil(retryAfterSeconds));
+  return new Response(JSON.stringify({ ok: false, error: message }), {
+    status: 429,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "retry-after": String(seconds),
+      "cache-control": "no-store",
+    },
+  });
 }

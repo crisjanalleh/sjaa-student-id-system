@@ -1,9 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { isTunneledRequest } from "@/lib/public-url";
 
 /**
  * Requests that arrive through the public tunnel (Cloudflare adds these
  * headers) may only reach the student-facing pages. The admin area, setup
  * and every admin API stay reachable from this computer only.
+ *
+ * This is a defense-in-depth routing layer, not edge authentication. The
+ * trusted-ingress contract (origin reachable only via the trusted proxy that
+ * overwrites the client-IP header) is documented in README.md / .env.example.
  */
 const PUBLIC_EXACT = new Set([
   "/",
@@ -20,7 +25,7 @@ const PUBLIC_EXACT = new Set([
 const PUBLIC_PREFIXES = ["/_next/", "/__nextjs", "/apply/"];
 
 export function proxy(req: NextRequest) {
-  const tunneled = req.headers.has("cf-ray") || req.headers.has("cf-connecting-ip");
+  const tunneled = isTunneledRequest(req.headers);
   if (!tunneled) return NextResponse.next();
 
   const { pathname } = req.nextUrl;

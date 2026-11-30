@@ -11,6 +11,7 @@ import {
 } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
+import { IntakeBusyError, withIntakeSlot } from "@/lib/intake-gate";
 import { PhotoError, deletePhoto, processStudentPhoto, readPhoto } from "@/lib/photos";
 import { cleanText } from "@/lib/validate";
 import {
@@ -126,8 +127,14 @@ export async function PUT(
   let processed: { storageKey: string; bytes: number };
   try {
     const buffer = Buffer.from(await photo.arrayBuffer());
-    processed = await processStudentPhoto({ buffer, byteLength: buffer.length });
+    processed = await withIntakeSlot(
+      () => processStudentPhoto({ buffer, byteLength: buffer.length }),
+      { signal: req.signal },
+    );
   } catch (err) {
+    if (err instanceof IntakeBusyError) {
+      return json(503, { ok: false, error: "The image processor is busy right now. Please try again in a few seconds." });
+    }
     if (err instanceof PhotoError) return json(err.status, { ok: false, error: err.message });
     return json(422, { ok: false, error: "The photo could not be processed." });
   }

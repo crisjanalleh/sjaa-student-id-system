@@ -63,8 +63,20 @@ export function isTunnelActive(): boolean {
   return readTunnelUrl() !== null;
 }
 
-/** True when the request arrived through the public tunnel / reverse proxy. */
+/**
+ * True when the request arrived through the configured trusted edge.
+ *
+ * This is a routing hint for the public/admin split and cookie security, NOT
+ * authentication: a header's mere presence never proves the edge. The actual
+ * security boundary is that a production origin MUST be reachable only through
+ * the trusted proxy (see README). When a trusted proxy is configured we look
+ * only at the configured client-IP header; otherwise we fall back to the
+ * Cloudflare markers used by the local `npm run share` tunnel.
+ */
 export function isTunneledRequest(headers: Headers): boolean {
+  if (config.trustedProxy) {
+    return headers.has(config.trustedProxyHeader);
+  }
   return headers.has("cf-ray") || headers.has("cf-connecting-ip");
 }
 

@@ -6,6 +6,7 @@ import { adminProfiles, adminSessions, adminUsers } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
 import { hashPassword, verifyPassword } from "@/lib/crypto";
+import { IntakeBusyError, withIntakeSlot } from "@/lib/intake-gate";
 import {
   clientIp,
   readJsonObjectBounded,
@@ -20,6 +21,9 @@ export const dynamic = "force-dynamic";
 function response(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 }
+
+class AvatarFormatError extends Error {}
+class AvatarTooLargeError extends Error {}
 
 export async function POST(req: Request) {
   const { ctx, error } = await requireAdminApi();
@@ -85,28 +89,40 @@ export async function POST(req: Request) {
     ) {
       return response(422, { ok: false, field: "avatar", error: "Choose a valid PNG or JPG profile photo under 1 MB." });
     }
-    const bytes = Buffer.from(body.avatarDataUrl.slice(body.avatarDataUrl.indexOf(",") + 1), "base64");
+    const avatarDataUrlString: string = body.avatarDataUrl;
+    const bytes = Buffer.from(avatarDataUrlString.slice(avatarDataUrlString.indexOf(",") + 1), "base64");
     if (!bytes.length || bytes.length > 1024 * 1024) {
       return response(413, { ok: false, field: "avatar", error: "Profile photo must be 1 MB or smaller." });
     }
+    const expectedFormat = avatarDataUrlString.startsWith("data:image/png") ? "png" : "jpeg";
+    let normalized: Buffer;
     try {
-      const source = sharp(bytes, { limitInputPixels: 4_000_000 });
-      const metadata = await source.metadata();
-      const expectedFormat = body.avatarDataUrl.startsWith("data:image/png") ? "png" : "jpeg";
-      if (metadata.format !== expectedFormat || !metadata.width || !metadata.height) {
+      normalized = await withIntakeSlot(async () => {
+        const source = sharp(bytes, { limitInputPixels: 4_000_000 });
+        const metadata = await source.metadata();
+        if (metadata.format !== expectedFormat || !metadata.width || !metadata.height) {
+          throw new AvatarFormatError();
+        }
+        const out = await source
+          .resize(256, 256, { fit: "cover", position: "attention" })
+          .jpeg({ quality: 82, mozjpeg: true })
+          .toBuffer();
+        if (out.length > 60_000) throw new AvatarTooLargeError();
+        return out;
+      }, { signal: req.signal });
+    } catch (err) {
+      if (err instanceof IntakeBusyError) {
+        return response(503, { ok: false, field: "avatar", error: "The image processor is busy right now. Please try again in a few seconds." });
+      }
+      if (err instanceof AvatarFormatError) {
         return response(422, { ok: false, field: "avatar", error: "The selected file is not a valid PNG or JPG image." });
       }
-      const normalized = await source
-        .resize(256, 256, { fit: "cover", position: "attention" })
-        .jpeg({ quality: 82, mozjpeg: true })
-        .toBuffer();
-      if (normalized.length > 60_000) {
+      if (err instanceof AvatarTooLargeError) {
         return response(422, { ok: false, field: "avatar", error: "The profile photo could not be reduced to a safe size." });
       }
-      avatarDataUrl = `data:image/jpeg;base64,${normalized.toString("base64")}`;
-    } catch {
       return response(422, { ok: false, field: "avatar", error: "The profile photo could not be safely processed." });
     }
+    avatarDataUrl = `data:image/jpeg;base64,${normalized.toString("base64")}`;
   }
 
   const passwordChanged = Boolean(newPassword);

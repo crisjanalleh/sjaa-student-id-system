@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { idTemplateConfig } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
+import { IntakeBusyError, withIntakeSlot } from "@/lib/intake-gate";
 import {
   clientIp,
   readJsonObjectBounded,
@@ -21,6 +22,9 @@ export const dynamic = "force-dynamic";
 function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status });
 }
+
+class SignatureFormatError extends Error {}
+class SignatureTooLargeError extends Error {}
 
 
 export async function POST(req: Request) {
@@ -83,35 +87,43 @@ export async function POST(req: Request) {
     if (bytes.length === 0 || bytes.length > 1024 * 1024) {
       return json(413, { ok: false, error: "Signature image must be smaller than 1 MB." });
     }
+    let normalized: Buffer;
     try {
-      const image = sharp(bytes, { limitInputPixels: 4_000_000 });
-      const metadata = await image.metadata();
-      const expectedFormat = rawSignature.startsWith("data:image/png") ? "png" : "jpeg";
-      if (
-        metadata.format !== expectedFormat ||
-        !metadata.width ||
-        !metadata.height ||
-        metadata.width < 32 ||
-        metadata.height < 12 ||
-        metadata.width > 4000 ||
-        metadata.height > 2000
-      ) {
-        return json(422, {
-          ok: false,
-          error: "Signature must be a genuine PNG or JPG image at least 32×12 pixels.",
-        });
+      normalized = await withIntakeSlot(async () => {
+        const image = sharp(bytes, { limitInputPixels: 4_000_000 });
+        const metadata = await image.metadata();
+        const expectedFormat = rawSignature.startsWith("data:image/png") ? "png" : "jpeg";
+        if (
+          metadata.format !== expectedFormat ||
+          !metadata.width ||
+          !metadata.height ||
+          metadata.width < 32 ||
+          metadata.height < 12 ||
+          metadata.width > 4000 ||
+          metadata.height > 2000
+        ) {
+          throw new SignatureFormatError();
+        }
+        const out = await image
+          .resize({ width: 640, height: 240, fit: "inside", withoutEnlargement: true })
+          .png({ compressionLevel: 9 })
+          .toBuffer();
+        if (out.length > 120_000) throw new SignatureTooLargeError();
+        return out;
+      }, { signal: req.signal });
+    } catch (err) {
+      if (err instanceof IntakeBusyError) {
+        return json(503, { ok: false, error: "The image processor is busy right now. Please try again in a few seconds." });
       }
-      const normalized = await image
-        .resize({ width: 640, height: 240, fit: "inside", withoutEnlargement: true })
-        .png({ compressionLevel: 9 })
-        .toBuffer();
-      if (normalized.length > 120_000) {
+      if (err instanceof SignatureFormatError) {
+        return json(422, { ok: false, error: "Signature must be a genuine PNG or JPG image at least 32×12 pixels." });
+      }
+      if (err instanceof SignatureTooLargeError) {
         return json(422, { ok: false, error: "The processed signature is too large. Crop it more closely or export a smaller transparent PNG." });
       }
-      signatorySignature = `data:image/png;base64,${normalized.toString("base64")}`;
-    } catch {
       return json(422, { ok: false, error: "The signature image could not be safely processed." });
     }
+    signatorySignature = `data:image/png;base64,${normalized.toString("base64")}`;
   }
   if (!signatoryTitle) errors.signatoryTitle = "Signatory title is required.";
   if (Object.keys(errors).length > 0) {

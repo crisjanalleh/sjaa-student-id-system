@@ -7,6 +7,7 @@ import {
   clientIp,
   readJsonObjectBounded,
   RequestBodyTooLargeError,
+  tooManyRequests,
 } from "@/lib/request";
 import { cleanText } from "@/lib/validate";
 import { hashIp } from "@/lib/crypto";
@@ -39,7 +40,7 @@ export async function POST(req: Request) {
 
   const throttle = await rateLimitHit(`setup:${hashIp(ip)}`, 8, 3600);
   if (!throttle.allowed) {
-    return json(429, { ok: false, error: "Too many setup attempts. Try again later." });
+    return tooManyRequests(throttle.retryAfterSeconds, "Too many setup attempts. Try again later.");
   }
 
   let body: Record<string, unknown>;

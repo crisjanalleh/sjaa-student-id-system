@@ -14,8 +14,10 @@ import { hashIp, hashPassword, randomToken, sha256Hex, verifyPassword } from "@/
 import { rateLimitHit, resetRateLimit } from "@/lib/rate-limit";
 import {
   clientIp,
+  hasClientIdentity,
   readJsonObjectBounded,
   RequestBodyTooLargeError,
+  tooManyRequests,
   userAgent,
 } from "@/lib/request";
 import { cleanText } from "@/lib/validate";
@@ -45,12 +47,15 @@ function json(status: number, body: Record<string, unknown>) {
 
 export async function POST(req: Request) {
   const ip = clientIp(req);
+  const identified = hasClientIdentity(ip);
   const ipKey = `login:ip:${hashIp(ip)}`;
 
-  // Per-IP throttle
+  // Per-IP volumetric throttle. Always applied (unidentified local dev clients
+  // share the "unknown" bucket, which is acceptable for local use; production
+  // without a trusted proxy fails closed below for the per-account bucket).
   const ipLimit = await rateLimitHit(ipKey, 10, 900);
   if (!ipLimit.allowed) {
-    return json(429, { ok: false, error: "Too many sign-in attempts. Please try again later." });
+    return tooManyRequests(ipLimit.retryAfterSeconds, "Too many sign-in attempts. Please try again later.");
   }
 
   let body: Record<string, unknown>;
@@ -69,11 +74,29 @@ export async function POST(req: Request) {
     return json(422, { ok: false, error: GENERIC_FAILURE });
   }
 
-  // Per-account throttle (keyed by hash — usernames are not leaked into keys)
-  const userKey = `login:user:${sha256Hex(username.toLowerCase()).slice(0, 24)}`;
-  const userLimit = await rateLimitHit(userKey, 5, 900);
-  if (!userLimit.allowed) {
-    return json(429, { ok: false, error: "Too many sign-in attempts. Please try again later." });
+  // Per-(account, client) throttle. The previous global per-username bucket let
+  // any unauthenticated client lock out a known administrator by exhausting five
+  // attempts from arbitrary sources. Keying on (username, client identity) means
+  // an attacker can only throttle their own view of that account, while the
+  // per-IP bucket still bounds volumetric guessing. Usernames are hashed into
+  // the key and never leaked.
+  //
+  // In production without a trusted proxy the client identity is unavailable;
+  // rather than collapsing every client into one shared account bucket (which
+  // would re-introduce the global lockout), we fail closed for the per-account
+  // layer and rely on the per-IP bucket plus generic failure. Local development
+  // keeps the per-account bucket keyed on the shared "unknown" identity so the
+  // developer is not locked out of their own machine.
+  const userKey = identified
+    ? `login:user:${sha256Hex(username.toLowerCase()).slice(0, 24)}:${hashIp(ip)}`
+    : config.isProduction
+      ? null
+      : `login:user:${sha256Hex(username.toLowerCase()).slice(0, 24)}:local`;
+  if (userKey) {
+    const userLimit = await rateLimitHit(userKey, 5, 900);
+    if (!userLimit.allowed) {
+      return tooManyRequests(userLimit.retryAfterSeconds, "Too many sign-in attempts. Please try again later.");
+    }
   }
 
   const rows = await db
@@ -107,7 +130,10 @@ export async function POST(req: Request) {
     .update(adminUsers)
     .set({ lastLoginAt: new Date(), updatedAt: new Date() })
     .where(eq(adminUsers.id, admin.id));
-  await resetRateLimit(userKey);
+  // A successful login resets only the applicable account/client bucket; the
+  // per-IP volumetric bucket is intentionally NOT reset so a successful login
+  // cannot be used to clear an IP's accumulated failure count.
+  if (userKey) await resetRateLimit(userKey);
   await audit({
     adminId: admin.id,
     action: "auth.login_success",
