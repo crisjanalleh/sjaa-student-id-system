@@ -11,6 +11,12 @@ import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 import { validationGridFor, type ValidationGridRow } from "@/lib/id-validation-grid";
 import { isValidIssuanceAcademicProfile, type IssuanceAcademicProfile } from "@/lib/issuance-profile";
 import { classifyBatchConflict } from "@/lib/preview-revision";
+import {
+  acknowledgeCurrentRevision,
+  areSelectedStudentsReviewed,
+  isStudentReviewed,
+  updatePreviewRevision,
+} from "@/lib/print-review-state";
 
 const MAX_BATCH_SIZE = 100;
 
@@ -173,6 +179,7 @@ function StudentRecordReview({
   templateVersion,
   previewGeneration,
   onRevisionChange,
+  onPreviewState,
   onTemplateMismatch,
   onProfileChange,
 }: {
@@ -182,6 +189,7 @@ function StudentRecordReview({
   templateVersion: number;
   previewGeneration: number;
   onRevisionChange: (applicationId: number, revision: string | null) => void;
+  onPreviewState: (applicationId: number, state: "loading" | "ready" | "error") => void;
   onTemplateMismatch: () => void;
   onProfileChange: (applicationId: number, change: Partial<IssuanceAcademicProfile>) => void;
 }) {
@@ -200,6 +208,7 @@ function StudentRecordReview({
     Promise.resolve().then(() => {
       setLoading(true);
       setError("");
+      onPreviewState(applicationId, "loading");
       return fetchStudentPreview(applicationId, profile, templateVersion);
     }).then(({ application, validations: fetchedValidations, revision }) => {
       if (id !== requestId.current) return;
@@ -207,20 +216,24 @@ function StudentRecordReview({
       setValidations(fetchedValidations);
       setLoading(false);
       onRevisionChange(applicationId, revision);
+      onPreviewState(applicationId, "ready");
     }).catch((err) => {
       if (id !== requestId.current) return;
       const code = (err as { code?: string }).code;
       if (code === "template_version_mismatch") {
         setError(err instanceof Error ? err.message : "Template version mismatch.");
         setLoading(false);
+        onRevisionChange(applicationId, null);
+        onPreviewState(applicationId, "error");
         onTemplateMismatch();
         return;
       }
       setError(err instanceof Error ? err.message : "Could not load the student preview.");
       setLoading(false);
       onRevisionChange(applicationId, null);
+      onPreviewState(applicationId, "error");
     });
-  }, [applicationId, profile, templateVersion, previewGeneration, onRevisionChange, onTemplateMismatch]);
+  }, [applicationId, profile, templateVersion, previewGeneration, onRevisionChange, onPreviewState, onTemplateMismatch]);
 
   if (applicationId === null || !profile) return null;
   if (error) {
@@ -439,6 +452,11 @@ export default function PrintSelect({
   const [previewGeneration, setPreviewGeneration] = useState(0);
   const [previewRevisions, setPreviewRevisions] = useState<Map<number, string>>(new Map());
   const [reviewedRevisions, setReviewedRevisions] = useState<Map<number, string>>(new Map());
+  const [previewStates, setPreviewStates] = useState<Map<number, "loading" | "ready" | "error">>(new Map());
+  const previewRevisionsRef = useRef(previewRevisions);
+  const reviewedRevisionsRef = useRef(reviewedRevisions);
+  useEffect(() => { previewRevisionsRef.current = previewRevisions; }, [previewRevisions]);
+  useEffect(() => { reviewedRevisionsRef.current = reviewedRevisions; }, [reviewedRevisions]);
   const requestInFlight = useRef(false);
 
   const selectableApplications = applications.slice(0, MAX_BATCH_SIZE);
@@ -462,14 +480,10 @@ export default function PrintSelect({
 
   const selectedIds = selectedRows.map((r) => r.id);
 
-  const reviewedCount = selectedRows.filter((r) => {
-    const revision = previewRevisions.get(r.id);
-    return revision !== undefined && reviewedRevisions.get(r.id) === revision;
-  }).length;
-  const allReviewed = selectedRows.length > 0 && selectedRows.every((r) => {
-    const revision = previewRevisions.get(r.id);
-    return revision !== undefined && reviewedRevisions.get(r.id) === revision;
-  });
+  const reviewedCount = selectedRows.filter((r) =>
+    isStudentReviewed(previewRevisions, reviewedRevisions, r.id),
+  ).length;
+  const allReviewed = areSelectedStudentsReviewed(selectedIds, previewRevisions, reviewedRevisions);
   const allRevisionsLoaded = selectedRows.every((r) => previewRevisions.has(r.id));
 
   const beginConfirmation = () => {
@@ -491,6 +505,7 @@ export default function PrintSelect({
     setProfilesConfirmed(false);
     setPreviewRevisions(new Map());
     setReviewedRevisions(new Map());
+    setPreviewStates(new Map());
     setPreviewGeneration(0);
     setPreviewedStudentId(selectedRows[0]?.id ?? null);
     setMultiDialogOpen(true);
@@ -512,6 +527,11 @@ export default function PrintSelect({
       return next;
     });
     setReviewedRevisions((prev) => {
+      const next = new Map(prev);
+      next.delete(applicationId);
+      return next;
+    });
+    setPreviewStates((prev) => {
       const next = new Map(prev);
       next.delete(applicationId);
       return next;
@@ -552,6 +572,11 @@ export default function PrintSelect({
       next.delete(id);
       return next;
     });
+    setPreviewStates((prev) => {
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
   };
 
   const toggleAll = () => {
@@ -561,6 +586,7 @@ export default function PrintSelect({
     );
     setPreviewRevisions(new Map());
     setReviewedRevisions(new Map());
+    setPreviewStates(new Map());
     setPreviewGeneration(0);
   };
 
@@ -568,38 +594,32 @@ export default function PrintSelect({
     setPreviewedStudentId(id);
     setMultiDialogOpen(false);
     setSingleDialogOpen(true);
-    // Viewing/opening a record counts as reviewing it once its preview revision
-    // is loaded, so the review count reflects records actually opened by the admin.
-    const revision = previewRevisions.get(id);
-    if (revision) {
-      setReviewedRevisions((prev) => {
-        const next = new Map(prev);
-        next.set(id, revision);
-        return next;
-      });
-    }
   }
 
   const handleRevisionChange = useCallback(
     (applicationId: number, revision: string | null) => {
-      setPreviewRevisions((prev) => {
-        const next = new Map(prev);
-        if (revision) next.set(applicationId, revision);
-        else next.delete(applicationId);
-        return next;
-      });
-      // A preview revision loaded for a student means that record has been
-      // opened/viewed, so it counts toward the review total.
-      if (revision) {
-        setReviewedRevisions((prev) => {
-          const next = new Map(prev);
-          next.set(applicationId, revision);
-          return next;
-        });
-      }
+      const result = updatePreviewRevision(
+        previewRevisionsRef.current,
+        reviewedRevisionsRef.current,
+        applicationId,
+        revision,
+      );
+      previewRevisionsRef.current = result.previewRevisions;
+      reviewedRevisionsRef.current = result.reviewedRevisions;
+      setPreviewRevisions(result.previewRevisions);
+      setReviewedRevisions(result.reviewedRevisions);
     },
     [],
   );
+
+  const handlePreviewState = useCallback((applicationId: number, state: "loading" | "ready" | "error") => {
+    setPreviewStates((prev) => new Map(prev).set(applicationId, state));
+  }, []);
+
+  const acknowledgeCurrentStudent = () => {
+    if (!currentStudent || !currentRevision || previewStates.get(currentStudent.id) !== "ready") return;
+    setReviewedRevisions((prev) => acknowledgeCurrentRevision(previewRevisions, prev, currentStudent.id));
+  };
 
   const handleTemplateMismatch = useCallback(() => {
     setError("The ID template changed after Batch Printing was opened. Refresh the Batch Printing page and reopen the confirmation dialog before continuing.");
@@ -617,33 +637,14 @@ export default function PrintSelect({
       next.delete(applicationId);
       return next;
     });
+    setPreviewStates((prev) => new Map(prev).set(applicationId, "loading"));
   };
 
   const refreshAllPreviews = () => {
     setPreviewGeneration((g) => g + 1);
     setPreviewRevisions(new Map());
     setReviewedRevisions(new Map());
-  };
-
-  // Marks every selected student whose preview revision is loaded as viewed,
-  // so the review count reflects records the admin has opened. Requires
-  // explicit confirmation to avoid accidental bulk actions.
-  const markAllAsViewed = () => {
-    if (
-      !window.confirm(
-        "Mark every selected student's record as viewed? This counts all loaded records as reviewed for this batch.",
-      )
-    ) {
-      return;
-    }
-    setReviewedRevisions((prev) => {
-      const next = new Map(prev);
-      for (const r of selectedRows) {
-        const revision = previewRevisions.get(r.id);
-        if (revision) next.set(r.id, revision);
-      }
-      return next;
-    });
+    setPreviewStates(new Map());
   };
 
   async function createBatch() {
@@ -780,7 +781,7 @@ export default function PrintSelect({
       ? null
       : (profiles[currentStudent.id] ?? defaultProfile(currentStudent));
   const currentRevision = currentStudent ? previewRevisions.get(currentStudent.id) ?? null : null;
-  const currentIsReviewed = currentStudent ? reviewedRevisions.get(currentStudent.id) === currentRevision : false;
+  const currentIsReviewed = currentStudent ? isStudentReviewed(previewRevisions, reviewedRevisions, currentStudent.id) : false;
 
   const previewIndex = previewedStudentId === null ? -1 : selectedIds.indexOf(previewedStudentId);
   const hasPrev = previewIndex > 0;
@@ -789,8 +790,10 @@ export default function PrintSelect({
   // Determine review status for each selected student
   const getReviewStatus = (studentId: number) => {
     const revision = previewRevisions.get(studentId);
-    if (revision === undefined) return "not-viewed" as const;
-    return reviewedRevisions.get(studentId) === revision ? "reviewed" : "needs-review";
+    if (revision !== undefined) return isStudentReviewed(previewRevisions, reviewedRevisions, studentId) ? "reviewed" : "not-reviewed";
+    if (previewStates.get(studentId) === "loading") return "preview-loading";
+    if (previewStates.get(studentId) === "error") return "preview-error";
+    return "not-reviewed";
   };
 
   return (
@@ -971,7 +974,7 @@ export default function PrintSelect({
                       setPreviewedStudentId(r.id);
                     }}
                     aria-current={isActive ? "true" : undefined}
-                    aria-label={`${r.name} (${r.code}) - ${status === "reviewed" ? "Reviewed" : status === "needs-review" ? "Needs review" : "Not viewed"}`}
+                    aria-label={`${r.name} (${r.code}) - ${status === "reviewed" ? "Reviewed" : status === "preview-loading" ? "Preview loading" : status === "preview-error" ? "Preview unavailable" : "Not reviewed"}`}
                   >
                     <span className="batch-print-student-list-item-name truncate">{r.name}</span>
                     <div className="batch-print-student-list-item-meta">
@@ -979,11 +982,13 @@ export default function PrintSelect({
                       <span className="batch-print-student-list-item-grade">{r.gradeLevel}</span>
                       <span className={`batch-print-student-list-item-status ${status}`}>
                         {status === "reviewed" && <CheckCircle2 className="h-3 w-3" aria-hidden />}
-                        {status === "needs-review" && <AlertCircle className="h-3 w-3" aria-hidden />}
-                        {status === "not-viewed" && <span>●</span>}
+                        {status === "preview-error" && <AlertCircle className="h-3 w-3" aria-hidden />}
+                        {status === "preview-loading" && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}
+                        {status === "not-reviewed" && <span aria-hidden>•</span>}
                         {status === "reviewed" && "Reviewed"}
-                        {status === "needs-review" && "Needs review"}
-                        {status === "not-viewed" && "Not viewed"}
+                        {status === "preview-loading" && "Preview loading"}
+                        {status === "preview-error" && "Preview unavailable"}
+                        {status === "not-reviewed" && "Not reviewed"}
                       </span>
                     </div>
                   </button>
@@ -1075,14 +1080,6 @@ export default function PrintSelect({
               <button
                 type="button"
                 className="btn btn-outline"
-                onClick={markAllAsViewed}
-                disabled={busy || selectedRows.length === 0 || allReviewed}
-              >
-                <CheckCircle2 className="h-4 w-4" aria-hidden /> Mark all as viewed
-              </button>
-              <button
-                type="button"
-                className="btn btn-outline"
                 disabled={!hasNext || busy}
                 onClick={() => selectStudent(selectedIds[previewIndex + 1])}
               >
@@ -1111,23 +1108,23 @@ export default function PrintSelect({
               templateVersion={templateVersion}
               previewGeneration={previewGeneration}
               onRevisionChange={handleRevisionChange}
+              onPreviewState={handlePreviewState}
               onTemplateMismatch={handleTemplateMismatch}
               onProfileChange={handleProfileChange}
             />
 
+            {currentStudent && currentRevision && previewStates.get(currentStudent.id) === "ready" && !currentIsReviewed && (
+              <label className="batch-print-student-verification">
+                <input type="checkbox" checked={false} onChange={acknowledgeCurrentStudent} disabled={busy} />
+                <span>
+                  I checked this student’s displayed personal information, current academic profile,
+                  emergency-contact details, and semester-validation history against official school records.
+                </span>
+              </label>
+            )}
             {currentStudent && currentRevision && currentIsReviewed && (
               <p className="mt-2 text-xs text-[var(--success)]" role="status">
-                {currentStudent.code} reviewed against revision loaded from server.
-              </p>
-            )}
-            {currentStudent && currentRevision && !currentIsReviewed && (
-              <p className="mt-2 text-xs text-muted" role="status">
-                Preview loaded — opening this record marks it as verified.
-              </p>
-            )}
-            {currentStudent && !currentRevision && (
-              <p className="mt-3 text-xs text-muted">
-                Load the student record above before marking this student as verified.
+                Verification recorded for the currently loaded preview revision.
               </p>
             )}
           </div>

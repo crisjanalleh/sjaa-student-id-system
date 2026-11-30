@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { buildPagerHref } from "@/lib/print-pagination";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -148,21 +149,17 @@ export function Pager({
   page,
   totalPages,
   summary,
+  pageParam = "page",
 }: {
   basePath: string;
   params: Record<string, string | undefined>;
   page: number;
   totalPages: number;
   summary: string;
+  pageParam?: string;
 }) {
   const { go, pending } = useListNav();
-  const hrefFor = (target: number) => {
-    const qs = new URLSearchParams();
-    for (const [key, value] of Object.entries(params)) if (value) qs.set(key, value);
-    if (target > 1) qs.set("page", String(target));
-    const s = qs.toString();
-    return s ? `${basePath}?${s}` : basePath;
-  };
+  const hrefFor = (target: number) => buildPagerHref(basePath, params, pageParam, target);
   const hasPrev = page > 1;
   const hasNext = page < totalPages;
 

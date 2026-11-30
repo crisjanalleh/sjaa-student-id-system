@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { trustedProxyHeaderEnv } from "../src/lib/config";
 import { parseIntEnv } from "../src/lib/intake-gate";
@@ -154,6 +155,25 @@ test("config: intake unsafe integers are rejected", () => {
 
 test("config: intake wait 40 ms override remains valid", () => {
   assert.equal(parseIntEnv("40", WAIT), 40);
+});
+
+test("config: invalid INTAKE_WAIT_MS fails during module initialization", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--input-type=module", "-e", "await import('./src/lib/intake-gate.ts')"],
+    {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        INTAKE_CONCURRENCY: "4",
+        INTAKE_QUEUE: "250",
+        INTAKE_WAIT_MS: "40ms",
+      },
+      encoding: "utf8",
+    },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Invalid INTAKE_WAIT_MS/);
 });
 
 test("config: intake surrounding whitespace is trimmed before validation", () => {

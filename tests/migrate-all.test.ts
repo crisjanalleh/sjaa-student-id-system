@@ -188,7 +188,13 @@ test("a thrown spawnSync exception is caught and reported as failure", () => {
 });
 
 test("non-migration files are ignored", () => {
-  const files = names(["migrate-a.ts", "dev.mjs", "share.mjs", "migrate-b.ts"]);
+  const files = names([
+    "migrate-a.ts",
+    "dev.mjs",
+    "share.mjs",
+    "repair-invalid-student-records.ts",
+    "migrate-b.ts",
+  ]);
   const spawn = fakeSpawn([ok("a"), ok("b")]);
   const readdir = () => files;
 

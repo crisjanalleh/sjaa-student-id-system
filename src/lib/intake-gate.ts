@@ -72,19 +72,12 @@ const MAX_QUEUE = parseIntEnv(process.env.INTAKE_QUEUE, {
   max: MAX_QUEUE_CAP,
 });
 
-function maxWaitMs(): number {
-  // The wait setting is validated with the same strict parser as concurrency and
-  // queue. It is read here so the existing timeout test can override it via
-  // INTAKE_WAIT_MS=40 (a value above the 1-minimum that would otherwise be
-  // rejected), while invalid explicit values still fail fast instead of silently
-  // falling back to the default.
-  return parseIntEnv(process.env.INTAKE_WAIT_MS, {
-    name: "INTAKE_WAIT_MS",
-    fallback: DEFAULT_MAX_WAIT_MS,
-    min: 1,
-    max: MAX_WAIT_MS_CAP,
-  });
-}
+const MAX_WAIT_MS = parseIntEnv(process.env.INTAKE_WAIT_MS, {
+  name: "INTAKE_WAIT_MS",
+  fallback: DEFAULT_MAX_WAIT_MS,
+  min: 1,
+  max: MAX_WAIT_MS_CAP,
+});
 
 export class IntakeBusyError extends Error {
   constructor() {
@@ -152,7 +145,7 @@ export async function withIntakeSlot<T>(
       const timer = setTimeout(() => {
         waiter.cancelled = true;
         settle(() => reject(new IntakeBusyError()));
-      }, maxWaitMs());
+      }, MAX_WAIT_MS);
       const onAbort = () => {
         waiter.cancelled = true;
         settle(() => reject(new IntakeBusyError()));

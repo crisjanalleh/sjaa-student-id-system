@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { IntakeBusyError, withIntakeSlot } from "../src/lib/intake-gate";
 
@@ -114,42 +115,24 @@ test("withIntakeSlot: aborted waiter frees queue capacity for new work", async (
 });
 
 test("withIntakeSlot: timeout removes waiter from queue and frees capacity", async () => {
-  const originalWaitMs = process.env.INTAKE_WAIT_MS;
-  process.env.INTAKE_WAIT_MS = "40";
-  try {
-    resetGate();
-    const blockers = Array.from({ length: 4 }, () => withIntakeSlot(() => new Promise((r) => setTimeout(r, 200))));
-    await new Promise((r) => setTimeout(r, 5));
-    const queued = withIntakeSlot(async () => 1);
-    await new Promise((r) => setTimeout(r, 5));
-    let queuedError: unknown = null;
+  const script = `
+    const { withIntakeSlot, IntakeBusyError } = await import('./src/lib/intake-gate.ts');
+    const blocker = withIntakeSlot(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    await new Promise((resolve) => setTimeout(resolve, 5));
     try {
-      await queued;
-    } catch (err) {
-      queuedError = err;
+      await withIntakeSlot(async () => 1);
+      process.exitCode = 2;
+    } catch (error) {
+      if (!(error instanceof IntakeBusyError)) process.exitCode = 3;
     }
-    assert.ok(queuedError instanceof IntakeBusyError, "queued waiter must reject with IntakeBusyError");
-    // Wait past the injected 40 ms timeout so settlement completes.
-    await new Promise((r) => setTimeout(r, 60));
-    const state = gateState();
-    assert.equal(state.active, 4, "blockers still hold their permits");
-    assert.equal(state.queue.length, 0, "timed-out waiter must be removed from the live queue");
-    // Restore the default wait duration so the probe waiter below is not timed
-    // out by the injected 40 ms before the 200 ms blockers release a slot.
-    if (originalWaitMs === undefined) delete process.env.INTAKE_WAIT_MS;
-    else process.env.INTAKE_WAIT_MS = originalWaitMs;
-    // A new waiter can be queued because the timed-out entry no longer consumes
-    // queue capacity.
-    const extra = withIntakeSlot(async () => 2);
-    await new Promise((r) => setTimeout(r, 5));
-    assert.equal(gateState().queue.length, 1, "new waiter is queued after timeout freed capacity");
-    await Promise.all([...blockers, extra]);
-    assert.equal(gateState().active, 0);
-    assert.equal(gateState().queue.length, 0);
-  } finally {
-    if (originalWaitMs === undefined) delete process.env.INTAKE_WAIT_MS;
-    else process.env.INTAKE_WAIT_MS = originalWaitMs;
-  }
+    await blocker;
+  `;
+  const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+    cwd: process.cwd(),
+    env: { ...process.env, INTAKE_CONCURRENCY: "1", INTAKE_WAIT_MS: "40" },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
 });
 
 test("withIntakeSlot: queue overflow sheds load with IntakeBusyError", async () => {

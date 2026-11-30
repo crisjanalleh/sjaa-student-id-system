@@ -11,6 +11,7 @@ import { getAdminContext } from "@/lib/auth";
 import { formatDateTime, fullName } from "@/lib/format";
 import { getTemplateConfig, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
 import { ADMIN_PAGE_SIZE } from "@/lib/admin-pagination";
+import { buildPrintQueryHref, clampPage, parsePositivePage } from "@/lib/print-pagination";
 import PrintSelect from "./print-select";
 import BatchProgressCell from "./batch-progress-cell";
 import BatchRow from "./batch-row";
@@ -39,8 +40,8 @@ export default async function PrintSelectPage({
   const rawSortDir = Array.isArray(params.sortDir) ? params.sortDir[0] : params.sortDir;
   const sortBy = typeof rawSortBy === "string" && ["cards", "template", "created"].includes(rawSortBy) ? rawSortBy : "";
   const sortDir = rawSortDir === "desc" ? "desc" : "asc";
-  const requestedPage = Math.max(1, Number.parseInt(rawPage || "1", 10) || 1);
-  const requestedBatchPage = Math.max(1, Number.parseInt(rawBatchPage || "1", 10) || 1);
+  const requestedPage = parsePositivePage(rawPage);
+  const requestedBatchPage = parsePositivePage(rawBatchPage);
   const notAlreadyBatched = notExists(
     db
       .select({ id: printBatchItems.id })
@@ -48,47 +49,48 @@ export default async function PrintSelectPage({
       .where(eq(printBatchItems.applicationId, studentApplications.id)),
   );
 
-  const [[{ totalApproved }], [{ totalBatches }], recentBatches, summaries, templateRow] = await Promise.all([
+  const [[{ totalApproved }], [{ totalBatches }], summaries, templateRow] = await Promise.all([
     db
       .select({ totalApproved: sql<number>`count(*)` })
       .from(studentApplications)
       .where(and(eq(studentApplications.status, "approved"), isNull(studentApplications.deletedAt), notAlreadyBatched)),
     db.select({ totalBatches: sql<number>`count(*)` }).from(printBatches),
-    db
-      .select({ batch: printBatches, admin: adminUsers })
-      .from(printBatches)
-      .leftJoin(adminUsers, eq(adminUsers.id, printBatches.createdByAdminId))
-      .orderBy(
-        sortBy === "cards"
-          ? sortDir === "asc" ? asc(printBatches.cardCount) : desc(printBatches.cardCount)
-          : sortBy === "template"
-            ? sortDir === "asc" ? asc(printBatches.templateVersion) : desc(printBatches.templateVersion)
-            : sortBy === "created"
-              ? sortDir === "asc" ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`) : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
-              : dateOrder === "oldest"
-                ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
-                : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`),
-        desc(printBatches.id),
-      )
-      .limit(BATCH_PAGE_SIZE)
-      .offset((requestedBatchPage - 1) * BATCH_PAGE_SIZE),
     listRecentSummaries(PAGE_SIZE),
     getTemplateConfig(),
   ]);
   const template = normalizeTemplateSnapshot(templateSnapshot(templateRow));
   const templateVersion = templateRow.version;
-  const totalPages = Math.max(1, Math.ceil(Number(totalApproved) / PAGE_SIZE));
-  const batchTotalPages = Math.max(1, Math.ceil(Number(totalBatches) / BATCH_PAGE_SIZE));
+  const pagePagination = clampPage(requestedPage, Number(totalApproved), PAGE_SIZE);
+  const totalPages = pagePagination.totalPages;
+  const batchPagination = clampPage(requestedBatchPage, Number(totalBatches), BATCH_PAGE_SIZE);
+  const { totalPages: batchTotalPages, page: batchPage } = batchPagination;
   const summaryById = new Map(summaries.map((entry) => [entry.batchId, entry]));
-  const page = Math.min(requestedPage, totalPages);
-  const batchPage = Math.min(requestedBatchPage, batchTotalPages);
+  const page = pagePagination.page;
+  const recentBatches = await db
+    .select({ batch: printBatches, admin: adminUsers })
+    .from(printBatches)
+    .leftJoin(adminUsers, eq(adminUsers.id, printBatches.createdByAdminId))
+    .orderBy(
+      sortBy === "cards"
+        ? sortDir === "asc" ? asc(printBatches.cardCount) : desc(printBatches.cardCount)
+        : sortBy === "template"
+          ? sortDir === "asc" ? asc(printBatches.templateVersion) : desc(printBatches.templateVersion)
+          : sortBy === "created"
+            ? sortDir === "asc" ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`) : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
+            : dateOrder === "oldest"
+              ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
+              : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`),
+      desc(printBatches.id),
+    )
+    .limit(BATCH_PAGE_SIZE)
+    .offset(batchPagination.offset);
   const approved = await db
     .select(applicationListColumns)
     .from(studentApplications)
     .where(and(eq(studentApplications.status, "approved"), isNull(studentApplications.deletedAt), notAlreadyBatched))
     .orderBy(dateOrder === "oldest" ? asc(studentApplications.approvedAt) : desc(studentApplications.approvedAt), desc(studentApplications.id))
     .limit(PAGE_SIZE)
-    .offset((page - 1) * PAGE_SIZE);
+    .offset(pagePagination.offset);
 
   const validationRows = approved.length
     ? await db.select({
@@ -124,12 +126,14 @@ export default async function PrintSelectPage({
     approvedAt: a.approvedAt ? a.approvedAt.toISOString() : null,
   }));
 
-  const batchHref = (over: Record<string, string | undefined>) => {
-    const merged: Record<string, string | undefined> = { dateOrder, sortBy, sortDir, ...over };
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
-    const s = p.toString();
-    return s ? `/admin/print?${s}` : "/admin/print";
+  const batchHref = (over: Record<string, string | undefined>, resetPages = false) => {
+    return buildPrintQueryHref("/admin/print", {
+      dateOrder,
+      sortBy,
+      sortDir,
+      page: resetPages ? undefined : String(page),
+      batchPage: resetPages ? undefined : String(batchPage),
+    }, over, resetPages);
   };
 
   return (
@@ -178,7 +182,7 @@ export default async function PrintSelectPage({
             Recent Batches
           </h2>
           <ListLink
-            href={batchHref({ dateOrder: dateOrder === "newest" ? "oldest" : "newest", sortBy: undefined, sortDir: undefined })}
+            href={batchHref({ dateOrder: dateOrder === "newest" ? "oldest" : "newest", sortBy: undefined, sortDir: undefined }, true)}
             className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--elevated)] px-3 py-1 text-xs font-semibold text-[var(--ink)] no-underline transition-colors hover:border-[var(--academic-blue)]"
           >
             {dateOrder === "newest" ? "Newest first" : "Oldest first"}
@@ -203,18 +207,18 @@ export default async function PrintSelectPage({
                 <tr>
                   <th>Batch Code</th>
                   <th aria-sort={sortBy === "cards" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
-                    <ListLink href={batchHref({ sortBy: "cards", sortDir: sortBy === "cards" && sortDir === "asc" ? "desc" : "asc" })} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                    <ListLink href={batchHref({ sortBy: "cards", sortDir: sortBy === "cards" && sortDir === "asc" ? "desc" : "asc", batchPage: undefined })} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
                       Cards <SortIcon active={sortBy === "cards"} dir={sortDir} />
                     </ListLink>
                   </th>
                   <th aria-sort={sortBy === "template" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
-                    <ListLink href={batchHref({ sortBy: "template", sortDir: sortBy === "template" && sortDir === "asc" ? "desc" : "asc" })} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                    <ListLink href={batchHref({ sortBy: "template", sortDir: sortBy === "template" && sortDir === "asc" ? "desc" : "asc", batchPage: undefined })} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
                       Template <SortIcon active={sortBy === "template"} dir={sortDir} />
                     </ListLink>
                   </th>
                   <th>Created By</th>
                   <th aria-sort={sortBy === "created" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
-                    <ListLink href={batchHref({ sortBy: "created", sortDir: sortBy === "created" && sortDir === "asc" ? "desc" : "asc" })} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                    <ListLink href={batchHref({ sortBy: "created", sortDir: sortBy === "created" && sortDir === "asc" ? "desc" : "asc", batchPage: undefined })} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
                       Created / Printed <SortIcon active={sortBy === "created"} dir={sortDir} />
                     </ListLink>
                   </th>
@@ -250,7 +254,8 @@ export default async function PrintSelectPage({
           {batchTotalPages > 1 && (
             <Pager
               basePath="/admin/print"
-              params={{ dateOrder, sortBy, sortDir }}
+              params={{ dateOrder, sortBy, sortDir, page: page > 1 ? String(page) : undefined }}
+              pageParam="batchPage"
               page={batchPage}
               totalPages={batchTotalPages}
               summary={`${BATCH_PAGE_SIZE} per page`}
@@ -271,7 +276,12 @@ export default async function PrintSelectPage({
         {Number(totalApproved) > 0 && (
           <Pager
             basePath="/admin/print"
-            params={{ dateOrder }}
+            params={{
+              dateOrder,
+              sortBy: sortBy || undefined,
+              sortDir: sortBy ? sortDir : undefined,
+              batchPage: batchPage > 1 ? String(batchPage) : undefined,
+            }}
             page={page}
             totalPages={totalPages}
             summary={`${PAGE_SIZE} per page`}

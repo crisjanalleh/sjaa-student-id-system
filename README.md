@@ -517,6 +517,29 @@ npm run start        # serve a production build
 npm run test:email -- your-address@example.com
 ```
 
+### Student record data repair
+
+This is an operator-run data-maintenance command, not a schema migration, and
+it is never run by `npm start`, `db:migrate`, or the automatic migration runner.
+First review the aggregate counts with a dry run:
+
+```powershell
+npm run db:repair:invalid-student-records
+```
+
+Before applying, take a database backup and verify that it can be restored, then
+review the dry-run counts. Applying is destructive to unsupported non-empty
+`track_strand` values: it clears those values only. Missing email and grade
+counts are informational and those fields are never changed. Apply only after
+that review:
+
+```powershell
+npm run db:repair:invalid-student-records -- --apply
+```
+
+The command reports aggregate counts only and does not print student-level
+identifiers or record values.
+
 ## Security and deployment notes
 
 - Set `APP_URL` to the public HTTPS origin in production. Secure cookies and
