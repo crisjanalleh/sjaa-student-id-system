@@ -8,9 +8,14 @@ import {
   type PrintDetail,
   type PrintItemRow,
   type PrintItemState,
-  type PrintStatus,
   type PrintSummary,
 } from "@/lib/print-progress-types";
+import {
+  summariseBatchProgress,
+  summariseBatchPage,
+  type PrintBatchSummaryRecord,
+  type PrintProgressSummaryRow,
+} from "@/lib/print-progress-summary";
 
 // A run nobody confirmed (closed tab, crashed browser) is kept for this long so a long bulk run is never
 // silently put back in the queue; the admin is asked to confirm or cancel it when they return.
@@ -39,52 +44,33 @@ function cutoff() {
   return new Date(Date.now() - STALE_MS);
 }
 
-function summarise(
-  batch: typeof printBatches.$inferSelect,
-  counts: { printed: number; printing: number },
-): PrintSummary {
-  const total = batch.cardCount;
-  const done = batch.printedAt ? total : Math.min(total, counts.printed);
-  const printing = batch.printedAt ? 0 : Math.min(total - done, counts.printing);
-  const status: PrintStatus = batch.printedAt
-    ? "completed"
-    : printing > 0
-      ? "printing"
-      : total > 0 && done === total
-        ? "ready"
-        : done > 0
-          ? "in-progress"
-          : "not-started";
-  return {
-    batchId: batch.id,
-    batchCode: batch.batchCode,
-    total,
-    printed: done,
-    printing,
-    queued: Math.max(0, total - done - printing),
-    percent: total === 0 ? 0 : Math.round((done / total) * 100),
-    status,
-    createdAt: batch.createdAt.toISOString(),
-  };
+async function summariesFor(batches: PrintBatchSummaryRecord[]): Promise<PrintSummary[]> {
+  const staleBefore = cutoff();
+  return summariseBatchPage(
+    batches,
+    async (batchIds) =>
+      (await db
+        .select({
+          batchId: printItemProgress.batchId,
+          state: printItemProgress.state,
+          updatedAt: printItemProgress.updatedAt,
+        })
+        .from(printItemProgress)
+        .where(
+          and(
+            inArray(printItemProgress.batchId, batchIds),
+            sql`(${printItemProgress.state} = 'printed' OR (${printItemProgress.state} = 'printing' AND ${printItemProgress.updatedAt} > ${staleBefore}))`,
+          ),
+        )) as PrintProgressSummaryRow[],
+    staleBefore,
+  );
 }
 
-async function summariesFor(batches: (typeof printBatches.$inferSelect)[]): Promise<PrintSummary[]> {
-  if (batches.length === 0) return [];
-  const rows = await db
-    .select({ batchId: printItemProgress.batchId, state: printItemProgress.state, n: sql<number>`count(*)` })
-    .from(printItemProgress)
-    .where(
-      and(
-        inArray(printItemProgress.batchId, batches.map((batch) => batch.id)),
-        sql`(${printItemProgress.state} = 'printed' OR (${printItemProgress.state} = 'printing' AND ${printItemProgress.updatedAt} > ${cutoff()}))`,
-      ),
-    )
-    .groupBy(printItemProgress.batchId, printItemProgress.state);
-  return batches.map((batch) => {
-    const count = (state: string) =>
-      Number(rows.find((row) => row.batchId === batch.id && row.state === state)?.n ?? 0);
-    return summarise(batch, { printed: count("printed"), printing: count("printing") });
-  });
+export async function listSummariesForBatches(
+  batches: PrintBatchSummaryRecord[],
+): Promise<PrintSummary[]> {
+  await ensureTable();
+  return summariesFor(batches);
 }
 
 export async function listRecentSummaries(limit = 10): Promise<PrintSummary[]> {
@@ -143,10 +129,17 @@ export async function getPrintDetail(batchId: number): Promise<PrintDetail | nul
     };
   });
 
-  const summary = summarise(batch, {
-    printed: rows.filter((row) => row.state === "printed").length,
-    printing: rows.filter((row) => row.state === "printing").length,
-  });
+  const summary = summariseBatchProgress(
+    batch,
+    progress
+      .filter((row) => row.state === "printed" || row.state === "printing")
+      .map((row) => ({
+        batchId,
+        state: row.state as PrintItemState,
+        updatedAt: row.updatedAt,
+      })),
+    cutoff(),
+  );
   return { ...summary, setSize: PRINT_SET_SIZE, printedAt: batch.printedAt?.toISOString() ?? null, items: rows };
 }
 

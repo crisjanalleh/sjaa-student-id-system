@@ -15,7 +15,7 @@ import { buildPrintQueryHref, clampPage, parsePositivePage } from "@/lib/print-p
 import PrintSelect from "./print-select";
 import BatchProgressCell from "./batch-progress-cell";
 import BatchRow from "./batch-row";
-import { listRecentSummaries } from "@/lib/print-progress";
+import { listSummariesForBatches } from "@/lib/print-progress";
 import { ListCard, ListLink, Pager } from "@/components/list-card";
 
 export const dynamic = "force-dynamic";
@@ -49,13 +49,12 @@ export default async function PrintSelectPage({
       .where(eq(printBatchItems.applicationId, studentApplications.id)),
   );
 
-  const [[{ totalApproved }], [{ totalBatches }], summaries, templateRow] = await Promise.all([
+  const [[{ totalApproved }], [{ totalBatches }], templateRow] = await Promise.all([
     db
       .select({ totalApproved: sql<number>`count(*)` })
       .from(studentApplications)
       .where(and(eq(studentApplications.status, "approved"), isNull(studentApplications.deletedAt), notAlreadyBatched)),
     db.select({ totalBatches: sql<number>`count(*)` }).from(printBatches),
-    listRecentSummaries(PAGE_SIZE),
     getTemplateConfig(),
   ]);
   const template = normalizeTemplateSnapshot(templateSnapshot(templateRow));
@@ -64,33 +63,36 @@ export default async function PrintSelectPage({
   const totalPages = pagePagination.totalPages;
   const batchPagination = clampPage(requestedBatchPage, Number(totalBatches), BATCH_PAGE_SIZE);
   const { totalPages: batchTotalPages, page: batchPage } = batchPagination;
-  const summaryById = new Map(summaries.map((entry) => [entry.batchId, entry]));
   const page = pagePagination.page;
-  const recentBatches = await db
-    .select({ batch: printBatches, admin: adminUsers })
-    .from(printBatches)
-    .leftJoin(adminUsers, eq(adminUsers.id, printBatches.createdByAdminId))
-    .orderBy(
-      sortBy === "cards"
-        ? sortDir === "asc" ? asc(printBatches.cardCount) : desc(printBatches.cardCount)
-        : sortBy === "template"
-          ? sortDir === "asc" ? asc(printBatches.templateVersion) : desc(printBatches.templateVersion)
-          : sortBy === "created"
-            ? sortDir === "asc" ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`) : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
-            : dateOrder === "oldest"
-              ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
-              : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`),
-      desc(printBatches.id),
-    )
-    .limit(BATCH_PAGE_SIZE)
-    .offset(batchPagination.offset);
-  const approved = await db
-    .select(applicationListColumns)
-    .from(studentApplications)
-    .where(and(eq(studentApplications.status, "approved"), isNull(studentApplications.deletedAt), notAlreadyBatched))
-    .orderBy(dateOrder === "oldest" ? asc(studentApplications.approvedAt) : desc(studentApplications.approvedAt), desc(studentApplications.id))
-    .limit(PAGE_SIZE)
-    .offset(pagePagination.offset);
+  const [recentBatches, approved] = await Promise.all([
+    db
+      .select({ batch: printBatches, admin: adminUsers })
+      .from(printBatches)
+      .leftJoin(adminUsers, eq(adminUsers.id, printBatches.createdByAdminId))
+      .orderBy(
+        sortBy === "cards"
+          ? sortDir === "asc" ? asc(printBatches.cardCount) : desc(printBatches.cardCount)
+          : sortBy === "template"
+            ? sortDir === "asc" ? asc(printBatches.templateVersion) : desc(printBatches.templateVersion)
+            : sortBy === "created"
+              ? sortDir === "asc" ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`) : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
+              : dateOrder === "oldest"
+                ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
+                : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`),
+        desc(printBatches.id),
+      )
+      .limit(BATCH_PAGE_SIZE)
+      .offset(batchPagination.offset),
+    db
+      .select(applicationListColumns)
+      .from(studentApplications)
+      .where(and(eq(studentApplications.status, "approved"), isNull(studentApplications.deletedAt), notAlreadyBatched))
+      .orderBy(dateOrder === "oldest" ? asc(studentApplications.approvedAt) : desc(studentApplications.approvedAt), desc(studentApplications.id))
+      .limit(PAGE_SIZE)
+      .offset(pagePagination.offset),
+  ]);
+  const summaries = await listSummariesForBatches(recentBatches.map(({ batch }) => batch));
+  const summaryById = new Map(summaries.map((entry) => [entry.batchId, entry]));
 
   const validationRows = approved.length
     ? await db.select({

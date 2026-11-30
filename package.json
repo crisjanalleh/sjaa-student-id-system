@@ -16,6 +16,7 @@
     "test:repair-student-records": "tsx --test tests/student-record-repair.test.ts",
     "test:print-pagination": "tsx --test tests/print-pagination.test.ts",
     "test:print-review": "tsx --test tests/print-review-state.test.ts",
+    "test:print-progress-summary": "tsx --test tests/print-progress-summary.test.ts",
     "test:crypto": "tsx --test tests/crypto.test.ts",
     "test:client-ip": "tsx --test tests/client-ip.test.ts",
     "test:config": "tsx --test tests/config.test.ts",
