@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, CheckSquare2, Loader2, Printer, Square, TriangleAlert, AlertCircle, CheckCircle2, Image, FileText, UserRound, MapPin, Phone, Award } from "lucide-react";
+import { ChevronLeft, ChevronRight, CheckSquare2, Loader2, Printer, Square, TriangleAlert, AlertCircle, CheckCircle2, RefreshCw, Image, FileText, UserRound, MapPin, Phone, Award } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import SelectField from "@/components/select-field";
@@ -240,7 +240,7 @@ function StudentRecordReview({
   const hasSignature = Boolean(data.studentSignatureDataUrl);
 
   return (
-    <div className="batch-print-student-details-inner" style={{ containerType: "inline-size" }}>
+    <div className="batch-print-student-details-inner flex flex-col gap-5" style={{ containerType: "inline-size" }}>
       {/* A. Student Identity */}
       <section className="batch-print-detail-section" aria-labelledby="identity-title">
         <h3 id="identity-title" className="batch-print-detail-section-title">
@@ -429,7 +429,8 @@ export default function PrintSelect({
   const issueSchoolYear = template.schoolYear;
   const router = useRouter();
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [multiDialogOpen, setMultiDialogOpen] = useState(false);
+  const [singleDialogOpen, setSingleDialogOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [profiles, setProfiles] = useState<Record<number, IssuanceAcademicProfile>>({});
@@ -492,7 +493,8 @@ export default function PrintSelect({
     setReviewedRevisions(new Map());
     setPreviewGeneration(0);
     setPreviewedStudentId(selectedRows[0]?.id ?? null);
-    setConfirmOpen(true);
+    setMultiDialogOpen(true);
+    setSingleDialogOpen(false);
   };
 
   const updateProfile = (
@@ -564,6 +566,18 @@ export default function PrintSelect({
 
   function selectStudent(id: number) {
     setPreviewedStudentId(id);
+    setMultiDialogOpen(false);
+    setSingleDialogOpen(true);
+    // Viewing/opening a record counts as reviewing it once its preview revision
+    // is loaded, so the review count reflects records actually opened by the admin.
+    const revision = previewRevisions.get(id);
+    if (revision) {
+      setReviewedRevisions((prev) => {
+        const next = new Map(prev);
+        next.set(id, revision);
+        return next;
+      });
+    }
   }
 
   const handleRevisionChange = useCallback(
@@ -574,6 +588,15 @@ export default function PrintSelect({
         else next.delete(applicationId);
         return next;
       });
+      // A preview revision loaded for a student means that record has been
+      // opened/viewed, so it counts toward the review total.
+      if (revision) {
+        setReviewedRevisions((prev) => {
+          const next = new Map(prev);
+          next.set(applicationId, revision);
+          return next;
+        });
+      }
     },
     [],
   );
@@ -581,20 +604,6 @@ export default function PrintSelect({
   const handleTemplateMismatch = useCallback(() => {
     setError("The ID template changed after Batch Printing was opened. Refresh the Batch Printing page and reopen the confirmation dialog before continuing.");
   }, []);
-
-  const handleReviewToggle = (applicationId: number) => {
-    const currentRevision = previewRevisions.get(applicationId);
-    if (currentRevision === undefined) return;
-    setReviewedRevisions((prev) => {
-      const next = new Map(prev);
-      if (next.get(applicationId) === currentRevision) {
-        next.delete(applicationId);
-      } else {
-        next.set(applicationId, currentRevision);
-      }
-      return next;
-    });
-  };
 
   const refreshPreview = (applicationId: number) => {
     setPreviewGeneration((g) => g + 1);
@@ -614,6 +623,27 @@ export default function PrintSelect({
     setPreviewGeneration((g) => g + 1);
     setPreviewRevisions(new Map());
     setReviewedRevisions(new Map());
+  };
+
+  // Marks every selected student whose preview revision is loaded as viewed,
+  // so the review count reflects records the admin has opened. Requires
+  // explicit confirmation to avoid accidental bulk actions.
+  const markAllAsViewed = () => {
+    if (
+      !window.confirm(
+        "Mark every selected student's record as viewed? This counts all loaded records as reviewed for this batch.",
+      )
+    ) {
+      return;
+    }
+    setReviewedRevisions((prev) => {
+      const next = new Map(prev);
+      for (const r of selectedRows) {
+        const revision = previewRevisions.get(r.id);
+        if (revision) next.set(r.id, revision);
+      }
+      return next;
+    });
   };
 
   async function createBatch() {
@@ -719,21 +749,21 @@ export default function PrintSelect({
         }
         if (classification.kind === "template_mismatch") {
           setError(data?.error || "The ID template changed after Batch Printing was opened. Refresh the Batch Printing page and reopen the confirmation dialog before continuing.");
-          setConfirmOpen(false);
+          setMultiDialogOpen(false);
           return;
         }
         // Other 409 conflicts — show actual server error, close dialog
         setError(data?.error || "Batch creation was rejected. Refresh and try again.");
-        setConfirmOpen(false);
+        setMultiDialogOpen(false);
         router.refresh();
         return;
       }
       setError(data?.error || "Batch creation failed. Refresh and try again.");
-      setConfirmOpen(false);
+      setMultiDialogOpen(false);
       router.refresh();
     } catch {
       setError("Connection was interrupted. Refresh the batch list before retrying; some selected records may already have been processed.");
-      setConfirmOpen(false);
+      setMultiDialogOpen(false);
       router.refresh();
     } finally {
       requestInFlight.current = false;
@@ -856,11 +886,11 @@ export default function PrintSelect({
         </div>
       )}
 
-      {/* Batch summary confirmation — new master-detail workspace */}
-      {confirmOpen && (
+      {/* Multi-record dialog — overview of all selected students */}
+      {multiDialogOpen && (
         <Modal
-          isOpen={confirmOpen}
-          onClose={() => setConfirmOpen(false)}
+          isOpen={multiDialogOpen}
+          onClose={() => { setMultiDialogOpen(false); setSingleDialogOpen(false); setError(""); }}
           title="Confirm Batch Print"
           size="xl"
           panelClassName="batch-print-review-modal"
@@ -909,164 +939,197 @@ export default function PrintSelect({
                   I verified each displayed grade and SHS strand against official school enrollment information. These values will be frozen for this card issuance.
                 </span>
               </label>
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <button type="button" className="btn btn-outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
-                  Cancel
-                </button>
+              <button type="button" className="btn btn-outline" onClick={() => { setMultiDialogOpen(false); setSingleDialogOpen(false); setError(""); }} disabled={busy}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={createBatch}
+                disabled={busy || !profilesConfirmed || !profilesValid || !allRevisionsLoaded || !allReviewed}
+              >
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
+                Confirm & Print
+              </button>
+            </footer>
+          }
+        >
+          <div className="batch-print-student-list-full" style={{ containerType: "inline-size" }}>
+            <div className="batch-print-student-list-header">Students to Review</div>
+            <div className="batch-print-student-list-items" aria-label="Select a student to review">
+              {selectedRows.map((r) => {
+                const status = getReviewStatus(r.id);
+                const isActive = previewedStudentId === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className={`batch-print-student-list-item ${isActive ? "active" : ""} ${status}`}
+                    onClick={() => {
+                      setMultiDialogOpen(false);
+                      setSingleDialogOpen(true);
+                      setPreviewedStudentId(r.id);
+                    }}
+                    aria-current={isActive ? "true" : undefined}
+                    aria-label={`${r.name} (${r.code}) - ${status === "reviewed" ? "Reviewed" : status === "needs-review" ? "Needs review" : "Not viewed"}`}
+                  >
+                    <span className="batch-print-student-list-item-name truncate">{r.name}</span>
+                    <div className="batch-print-student-list-item-meta">
+                      <span className="batch-print-student-list-item-code">{r.code}</span>
+                      <span className="batch-print-student-list-item-grade">{r.gradeLevel}</span>
+                      <span className={`batch-print-student-list-item-status ${status}`}>
+                        {status === "reviewed" && <CheckCircle2 className="h-3 w-3" aria-hidden />}
+                        {status === "needs-review" && <AlertCircle className="h-3 w-3" aria-hidden />}
+                        {status === "not-viewed" && <span>●</span>}
+                        {status === "reviewed" && "Reviewed"}
+                        {status === "needs-review" && "Needs review"}
+                        {status === "not-viewed" && "Not viewed"}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Single record dialog — detailed view of one student */}
+      {singleDialogOpen && (
+        <Modal
+          isOpen={singleDialogOpen}
+          onClose={() => { setSingleDialogOpen(false); setMultiDialogOpen(true); setError(""); }}
+          title="Student Record"
+          size="xl"
+          panelClassName="batch-print-review-modal"
+          preventCloseWhileBusy={busy}
+          showCloseButton={true}
+          headerContent={
+            <div className="batch-print-review-header">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  className="btn btn-gold"
-                  onClick={createBatch}
-                  disabled={busy || !profilesConfirmed || !profilesValid || !allRevisionsLoaded || !allReviewed}
+                  className="btn btn-outline"
+                  onClick={() => { setSingleDialogOpen(false); setMultiDialogOpen(true); }}
+                  disabled={busy}
                 >
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
-                  Confirm & Print
+                  <ChevronLeft className="h-4 w-4" aria-hidden /> Back to overview
                 </button>
-                {!allReviewed && (
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={refreshAllPreviews}
-                    disabled={busy}
-                  >
-                    Refresh all
-                  </button>
+                {currentStudent && (
+                  <div className="flex flex-col ml-2">
+                    <span className="font-mono font-semibold text-xs">{currentStudent.code}</span>
+                    <span className="text-sm font-semibold text-[var(--ink)] truncate max-w-xs">{currentStudent.name}</span>
+                  </div>
                 )}
               </div>
+            </div>
+          }
+          footer={
+            <footer className="batch-print-review-footer">
+              <label className="flex items-start gap-2 text-xs leading-relaxed cursor-pointer flex-1 min-w-[280px]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4"
+                  checked={profilesConfirmed}
+                  onChange={(event) => setProfilesConfirmed(event.target.checked)}
+                  disabled={!profilesValid}
+                />
+                <span>
+                  I verified each displayed grade and SHS strand against official school enrollment information. These values will be frozen for this card issuance.
+                </span>
+              </label>
+              <button type="button" className="btn btn-outline" onClick={() => { setSingleDialogOpen(false); setMultiDialogOpen(false); setError(""); }} disabled={busy}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={createBatch}
+                disabled={busy || !profilesConfirmed || !profilesValid || !allRevisionsLoaded || !allReviewed}
+              >
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
+                Confirm & Print
+              </button>
             </footer>
           }
         >
           <div className="batch-print-review-workspace" style={{ containerType: "inline-size" }}>
-            {/* Main content: master-detail layout */}
-            <div className="batch-print-review-content">
-              {/* Left panel — Student list */}
-              <aside className="batch-print-student-list" aria-label="Selected students">
-                <div className="batch-print-student-list-header">Students to Review</div>
-                <div className="batch-print-student-list-items" aria-label="Select a student to review">
-                  {selectedRows.map((r) => {
-                    const status = getReviewStatus(r.id);
-                    const isActive = previewedStudentId === r.id;
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        className={`batch-print-student-list-item ${isActive ? "active" : ""} ${status}`}
-                        onClick={() => selectStudent(r.id)}
-                        aria-current={isActive ? "true" : undefined}
-                        aria-label={`${r.name} (${r.code}) - ${status === "reviewed" ? "Reviewed" : status === "needs-review" ? "Needs review" : "Not viewed"}`}
-                      >
-                        <span className="batch-print-student-list-item-name truncate">{r.name}</span>
-                        <div className="batch-print-student-list-item-meta">
-                          <span className="batch-print-student-list-item-code">{r.code}</span>
-                          <span className="batch-print-student-list-item-grade">{r.gradeLevel}</span>
-                          <span className={`batch-print-student-list-item-status ${status}`}>
-                            {status === "reviewed" && <CheckCircle2 className="h-3 w-3" aria-hidden />}
-                            {status === "needs-review" && <AlertCircle className="h-3 w-3" aria-hidden />}
-                            {status === "not-viewed" && <span>●</span>}
-                            {status === "reviewed" && "Reviewed"}
-                            {status === "needs-review" && "Needs review"}
-                            {status === "not-viewed" && "Not viewed"}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </aside>
+            <div className="flex items-center gap-3 mb-3 border-b border-[var(--line)] pb-2">
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={!hasPrev || busy}
+                onClick={() => selectStudent(selectedIds[previewIndex - 1])}
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden /> Previous
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={refreshAllPreviews}
+                disabled={busy || selectedRows.length === 0}
+                aria-label="Refresh all previews"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden />
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={markAllAsViewed}
+                disabled={busy || selectedRows.length === 0 || allReviewed}
+              >
+                <CheckCircle2 className="h-4 w-4" aria-hidden /> Mark all as viewed
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={!hasNext || busy}
+                onClick={() => selectStudent(selectedIds[previewIndex + 1])}
+              >
+                Next <ChevronRight className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
 
-              {/* Right panel — Student details */}
-              <div className="batch-print-student-details">
-                {selectedRows.length > 0 && (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2 mb-2">
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        disabled={!hasPrev}
-                        onClick={() => selectStudent(selectedIds[previewIndex - 1])}
-                      >
-                        <ChevronLeft className="h-4 w-4" aria-hidden /> Previous
-                      </button>
-                      <SelectField
-                        id="preview_student"
-                        className="inp flex-1 min-w-0"
-                        value={String(previewedStudentId)}
-                        onChange={(event) => selectStudent(Number(event.target.value))}
-                        aria-label="Select student to review"
-                      >
-                        {selectedRows.map((r) => (
-                          <option key={r.id} value={String(r.id)}>
-                            {r.name} · {r.code}
-                          </option>
-                        ))}
-                      </SelectField>
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        disabled={!hasNext}
-                        onClick={() => selectStudent(selectedIds[previewIndex + 1])}
-                      >
-                        Next <ChevronRight className="h-4 w-4" aria-hidden />
-                      </button>
-                      <span className="text-xs text-muted">
-                        Reviewing student {previewIndex + 1} of {selectedRows.length}
-                      </span>
-                    </div>
-
-                    {currentStudent && (
-                      <div className="flex items-center gap-2 mb-3">
-                        <span className="font-mono font-semibold text-xs">{currentStudent.code}</span>
-                        <span className="text-sm font-semibold text-[var(--ink)] truncate max-w-xs">
-                          {currentStudent.name}
-                        </span>
-                        {currentStudent.approvedAt && (
-                          <span className="text-xs text-muted">
-                            Approved {new Date(currentStudent.approvedAt).toLocaleDateString("en-PH", { month: "short", day: "2-digit", year: "numeric" })}
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {/* keyed so the review remounts (and refetches) when the student changes */}
-                    <StudentRecordReview
-                      key={String(previewedStudentId)}
-                      applicationId={currentStudent?.id ?? null}
-                      profile={currentProfile}
-                      template={template}
-                      templateVersion={templateVersion}
-                      previewGeneration={previewGeneration}
-                      onRevisionChange={handleRevisionChange}
-                      onTemplateMismatch={handleTemplateMismatch}
-                      onProfileChange={handleProfileChange}
-                    />
-
-                    {currentStudent && currentRevision && currentIsReviewed && (
-                      <p className="mt-2 text-xs text-[var(--success)]" role="status">
-                        {currentStudent.code} reviewed against revision loaded from server.
-                      </p>
-                    )}
-                    {currentStudent && currentRevision && !currentIsReviewed && (
-                      <label className="batch-print-review-checkbox">
-                        <input
-                          type="checkbox"
-                          className="mt-0.5 h-4 w-4"
-                          checked={currentIsReviewed}
-                          onChange={() => handleReviewToggle(currentStudent.id)}
-                        />
-                        <span>
-                          I verified this student&apos;s displayed information, academic profile, emergency-contact details, and semester-validation history against official school records.
-                        </span>
-                      </label>
-                    )}
-                    {currentStudent && !currentRevision && (
-                      <p className="mt-3 text-xs text-muted">
-                        Load the student record above before marking this student as reviewed.
-                      </p>
-                    )}
-                  </>
+            {currentStudent && (
+              <div className="flex items-center gap-2 mb-3">
+                <span className="font-mono font-semibold text-xs">{currentStudent.code}</span>
+                <span className="text-sm font-semibold text-[var(--ink)] truncate max-w-xs">{currentStudent.name}</span>
+                {currentStudent.approvedAt && (
+                  <span className="text-xs text-muted">
+                    Approved {new Date(currentStudent.approvedAt).toLocaleDateString("en-PH", { month: "short", day: "2-digit", year: "numeric" })}
+                  </span>
                 )}
               </div>
-            </div>
+            )}
+
+            {/* keyed so the review remounts (and refetches) when the student changes */}
+            <StudentRecordReview
+              key={String(previewedStudentId)}
+              applicationId={currentStudent?.id ?? null}
+              profile={currentProfile}
+              template={template}
+              templateVersion={templateVersion}
+              previewGeneration={previewGeneration}
+              onRevisionChange={handleRevisionChange}
+              onTemplateMismatch={handleTemplateMismatch}
+              onProfileChange={handleProfileChange}
+            />
+
+            {currentStudent && currentRevision && currentIsReviewed && (
+              <p className="mt-2 text-xs text-[var(--success)]" role="status">
+                {currentStudent.code} reviewed against revision loaded from server.
+              </p>
+            )}
+            {currentStudent && currentRevision && !currentIsReviewed && (
+              <p className="mt-2 text-xs text-muted" role="status">
+                Preview loaded — opening this record marks it as verified.
+              </p>
+            )}
+            {currentStudent && !currentRevision && (
+              <p className="mt-3 text-xs text-muted">
+                Load the student record above before marking this student as verified.
+              </p>
+            )}
           </div>
         </Modal>
       )}

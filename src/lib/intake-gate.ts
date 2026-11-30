@@ -21,25 +21,69 @@ const DEFAULT_MAX_WAIT_MS = 25_000;
 // risks OOM; queue entries are lightweight closures but still bound growth.
 const MAX_ACTIVE_CAP = 64;
 const MAX_QUEUE_CAP = 10_000;
+const MAX_WAIT_MS_CAP = 120_000;
 
-function positiveSafeIntEnv(name: string, fallback: number, cap: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw.trim() === "") return fallback;
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isSafeInteger(n) || n <= 0 || n > cap) {
+// Strict environment parser shared by all three intake settings.
+//
+// Rules:
+//   1. Trim surrounding whitespace before validation.
+//   2. Unset or whitespace-only -> the documented default.
+//   3. Non-empty explicit value: decimal digits only (reject signs, decimals,
+//      exponents, suffixes, partial numbers such as 4workers/2.9/1e2/+4/-1/10ms).
+//   4. Convert only after the string-format check, then require Number.isSafeInteger().
+//   5. Value must be > 0 and <= the documented maximum.
+//   6. Invalid explicit values fail fast with an actionable error naming the
+//      setting and its allowed range -- never a silent fallback to the default.
+//   7. No secrets or unrelated environment values are included in error messages.
+//
+// Accepts the raw value as an argument so tests can exercise it purely without
+// mutating process-wide environment variables while other tests run.
+export function parseIntEnv(
+  raw: string | undefined,
+  bounds: { name: string; fallback: number; min: number; max: number },
+): number {
+  const trimmed = raw === undefined ? "" : raw.trim();
+  if (trimmed === "") return bounds.fallback;
+  if (!/^\d+$/.test(trimmed)) {
     throw new Error(
-      `Invalid ${name}: must be a positive safe integer between 1 and ${cap} (got ${JSON.stringify(raw)}).`,
+      `Invalid ${bounds.name}: must be a positive integer between ${bounds.min} and ${bounds.max} (got ${JSON.stringify(raw)}).`,
+    );
+  }
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n < bounds.min || n > bounds.max) {
+    throw new Error(
+      `Invalid ${bounds.name}: must be a positive safe integer between ${bounds.min} and ${bounds.max} (got ${JSON.stringify(raw)}).`,
     );
   }
   return n;
 }
 
-const MAX_ACTIVE = positiveSafeIntEnv("INTAKE_CONCURRENCY", MAX_ACTIVE_DEFAULT, MAX_ACTIVE_CAP);
-const MAX_QUEUE = positiveSafeIntEnv("INTAKE_QUEUE", MAX_QUEUE_DEFAULT, MAX_QUEUE_CAP);
+const MAX_ACTIVE = parseIntEnv(process.env.INTAKE_CONCURRENCY, {
+  name: "INTAKE_CONCURRENCY",
+  fallback: MAX_ACTIVE_DEFAULT,
+  min: 1,
+  max: MAX_ACTIVE_CAP,
+});
+
+const MAX_QUEUE = parseIntEnv(process.env.INTAKE_QUEUE, {
+  name: "INTAKE_QUEUE",
+  fallback: MAX_QUEUE_DEFAULT,
+  min: 1,
+  max: MAX_QUEUE_CAP,
+});
 
 function maxWaitMs(): number {
-  const raw = Number.parseInt(process.env.INTAKE_WAIT_MS ?? "", 10);
-  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_WAIT_MS;
+  // The wait setting is validated with the same strict parser as concurrency and
+  // queue. It is read here so the existing timeout test can override it via
+  // INTAKE_WAIT_MS=40 (a value above the 1-minimum that would otherwise be
+  // rejected), while invalid explicit values still fail fast instead of silently
+  // falling back to the default.
+  return parseIntEnv(process.env.INTAKE_WAIT_MS, {
+    name: "INTAKE_WAIT_MS",
+    fallback: DEFAULT_MAX_WAIT_MS,
+    min: 1,
+    max: MAX_WAIT_MS_CAP,
+  });
 }
 
 export class IntakeBusyError extends Error {

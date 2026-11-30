@@ -22,6 +22,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Batch Print" };
 
 const PAGE_SIZE = ADMIN_PAGE_SIZE;
+const BATCH_PAGE_SIZE = 5;
 
 export default async function PrintSelectPage({
   searchParams,
@@ -31,6 +32,7 @@ export default async function PrintSelectPage({
   const ctx = await getAdminContext();
   const params = await searchParams;
   const rawPage = Array.isArray(params.page) ? params.page[0] : params.page;
+  const rawBatchPage = Array.isArray(params.batchPage) ? params.batchPage[0] : params.batchPage;
   const rawDateOrder = Array.isArray(params.dateOrder) ? params.dateOrder[0] : params.dateOrder;
   const dateOrder = rawDateOrder === "oldest" ? "oldest" : "newest";
   const rawSortBy = Array.isArray(params.sortBy) ? params.sortBy[0] : params.sortBy;
@@ -38,6 +40,7 @@ export default async function PrintSelectPage({
   const sortBy = typeof rawSortBy === "string" && ["cards", "template", "created"].includes(rawSortBy) ? rawSortBy : "";
   const sortDir = rawSortDir === "desc" ? "desc" : "asc";
   const requestedPage = Math.max(1, Number.parseInt(rawPage || "1", 10) || 1);
+  const requestedBatchPage = Math.max(1, Number.parseInt(rawBatchPage || "1", 10) || 1);
   const notAlreadyBatched = notExists(
     db
       .select({ id: printBatchItems.id })
@@ -45,11 +48,12 @@ export default async function PrintSelectPage({
       .where(eq(printBatchItems.applicationId, studentApplications.id)),
   );
 
-  const [[{ totalApproved }], recentBatches, summaries, templateRow] = await Promise.all([
+  const [[{ totalApproved }], [{ totalBatches }], recentBatches, summaries, templateRow] = await Promise.all([
     db
       .select({ totalApproved: sql<number>`count(*)` })
       .from(studentApplications)
       .where(and(eq(studentApplications.status, "approved"), isNull(studentApplications.deletedAt), notAlreadyBatched)),
+    db.select({ totalBatches: sql<number>`count(*)` }).from(printBatches),
     db
       .select({ batch: printBatches, admin: adminUsers })
       .from(printBatches)
@@ -66,15 +70,18 @@ export default async function PrintSelectPage({
                 : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`),
         desc(printBatches.id),
       )
-      .limit(PAGE_SIZE),
+      .limit(BATCH_PAGE_SIZE)
+      .offset((requestedBatchPage - 1) * BATCH_PAGE_SIZE),
     listRecentSummaries(PAGE_SIZE),
     getTemplateConfig(),
   ]);
   const template = normalizeTemplateSnapshot(templateSnapshot(templateRow));
   const templateVersion = templateRow.version;
   const totalPages = Math.max(1, Math.ceil(Number(totalApproved) / PAGE_SIZE));
+  const batchTotalPages = Math.max(1, Math.ceil(Number(totalBatches) / BATCH_PAGE_SIZE));
   const summaryById = new Map(summaries.map((entry) => [entry.batchId, entry]));
   const page = Math.min(requestedPage, totalPages);
+  const batchPage = Math.min(requestedBatchPage, batchTotalPages);
   const approved = await db
     .select(applicationListColumns)
     .from(studentApplications)
@@ -189,8 +196,9 @@ export default async function PrintSelectPage({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="tbl">
+          <>
+            <div className="overflow-x-auto">
+              <table className="tbl">
               <thead>
                 <tr>
                   <th>Batch Code</th>
@@ -239,6 +247,16 @@ export default async function PrintSelectPage({
               </tbody>
             </table>
           </div>
+          {batchTotalPages > 1 && (
+            <Pager
+              basePath="/admin/print"
+              params={{ dateOrder, sortBy, sortDir }}
+              page={batchPage}
+              totalPages={batchTotalPages}
+              summary={`${BATCH_PAGE_SIZE} per page`}
+            />
+          )}
+          </>
         )}
       </ListCard>
 

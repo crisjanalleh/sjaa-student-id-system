@@ -12,12 +12,16 @@ import { rateLimits } from "@/db/schema";
 // The fail-closed path returns before rateLimitHit runs, so no database write is
 // expected. We prove that by counting rateLimits rows before and after.
 
-const testUrl = process.env.DATABASE_URL;
+const testUrl = process.env.TEST_DATABASE_URL;
+const effectiveDbUrl = process.env.DATABASE_URL;
 if (!testUrl) {
-  throw new Error("DATABASE_URL is required. Set it to a migrated test database (name must end in '_test').");
+  throw new Error("TEST_DATABASE_URL is required. Set it to a local MySQL test database (name must end in '_test').");
+}
+if (effectiveDbUrl !== testUrl) {
+  throw new Error("DATABASE_URL must equal TEST_DATABASE_URL before any @/db-dependent module is imported.");
 }
 if (!testUrl.endsWith("_test")) {
-  throw new Error("DATABASE_URL must name a test database ending in '_test'.");
+  throw new Error("TEST_DATABASE_URL must name a test database ending in '_test'.");
 }
 
 async function rateLimitRowCount(prefix: string): Promise<number> {

@@ -530,15 +530,15 @@ npm run test:email -- your-address@example.com
 - Size `DB_POOL_SIZE` and `DB_QUEUE_LIMIT` (per application process) within the
   database's total connection budget. A finite `DB_QUEUE_LIMIT` makes overload
   fail promptly instead of queuing without bound.
-- `INTAKE_CONCURRENCY` and `INTAKE_QUEUE` bound concurrent image processing per
-  Node.js process; when the gate is full, security-sensitive endpoints return a
-  retryable 503 with `Retry-After: 10` and `Cache-Control: no-store` instead of
-  queuing without bound. Size each replica and coordinate the total CPU/database
-  budget for multi-replica deployments.
-- `INTAKE_CONCURRENCY` and `INTAKE_QUEUE` bound CPU/memory-heavy image
-  processing per Node.js process; a full gate sheds load with a retryable 503.
-  For multi-replica deployments, size each replica and coordinate the total
-  CPU/database budget, or add a shared concurrency limiter at the proxy layer.
+- `INTAKE_CONCURRENCY` (default 4, max 64), `INTAKE_QUEUE` (default 250, max
+  10,000), and `INTAKE_WAIT_MS` (default 25,000 ms, max 120,000 ms) bound
+  concurrent image processing PER NODE.JS PROCESS, not cluster-wide. Values are
+  strict (decimal digits only, greater than 0 and no greater than the maximum);
+  malformed values fail fast at startup. When the gate is full, security-
+  sensitive endpoints shed load with a retryable HTTP 503 and
+  `Retry-After: 10` / `Cache-Control: no-store`. Size each replica and coordinate
+  the total CPU/database budget for multi-replica deployments; this process-local
+  gate does not provide multi-replica coordination by itself.
 - Configure SMTP with credentials specifically intended for the application.
 - Use a maintained Node.js, MariaDB/MySQL, and dependency version before
   deploying publicly.
