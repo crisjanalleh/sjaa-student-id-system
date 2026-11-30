@@ -10,6 +10,7 @@ import {
   clientIp,
   readJsonObjectBounded,
   RequestBodyTooLargeError,
+  serviceUnavailable,
 } from "@/lib/request";
 import { normalizeCardDesign } from "@/lib/card-design";
 import { getTemplateConfigForUpdate } from "@/lib/template";
@@ -113,7 +114,7 @@ export async function POST(req: Request) {
       }, { signal: req.signal });
     } catch (err) {
       if (err instanceof IntakeBusyError) {
-        return json(503, { ok: false, error: "The image processor is busy right now. Please try again in a few seconds." });
+        return serviceUnavailable("The image processor is busy right now. Please try again in a few seconds.");
       }
       if (err instanceof SignatureFormatError) {
         return json(422, { ok: false, error: "Signature must be a genuine PNG or JPG image at least 32×12 pixels." });

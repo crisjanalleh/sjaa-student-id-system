@@ -530,6 +530,11 @@ npm run test:email -- your-address@example.com
 - Size `DB_POOL_SIZE` and `DB_QUEUE_LIMIT` (per application process) within the
   database's total connection budget. A finite `DB_QUEUE_LIMIT` makes overload
   fail promptly instead of queuing without bound.
+- `INTAKE_CONCURRENCY` and `INTAKE_QUEUE` bound concurrent image processing per
+  Node.js process; when the gate is full, security-sensitive endpoints return a
+  retryable 503 with `Retry-After: 10` and `Cache-Control: no-store` instead of
+  queuing without bound. Size each replica and coordinate the total CPU/database
+  budget for multi-replica deployments.
 - `INTAKE_CONCURRENCY` and `INTAKE_QUEUE` bound CPU/memory-heavy image
   processing per Node.js process; a full gate sheds load with a retryable 503.
   For multi-replica deployments, size each replica and coordinate the total

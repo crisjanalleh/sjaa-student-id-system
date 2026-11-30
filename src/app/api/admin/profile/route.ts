@@ -11,6 +11,7 @@ import {
   clientIp,
   readJsonObjectBounded,
   RequestBodyTooLargeError,
+  serviceUnavailable,
 } from "@/lib/request";
 import { cleanText } from "@/lib/validate";
 import { isDuplicateEntry } from "@/lib/db-errors";
@@ -112,7 +113,7 @@ export async function POST(req: Request) {
       }, { signal: req.signal });
     } catch (err) {
       if (err instanceof IntakeBusyError) {
-        return response(503, { ok: false, field: "avatar", error: "The image processor is busy right now. Please try again in a few seconds." });
+        return serviceUnavailable("The image processor is busy right now. Please try again in a few seconds.");
       }
       if (err instanceof AvatarFormatError) {
         return response(422, { ok: false, field: "avatar", error: "The selected file is not a valid PNG or JPG image." });

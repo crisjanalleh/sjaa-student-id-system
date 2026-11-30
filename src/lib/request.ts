@@ -153,3 +153,21 @@ export function tooManyRequests(
     },
   });
 }
+
+/**
+ * Build a consistent 503 Service Unavailable response for fail-closed security
+ * checks and intake-capacity exhaustion. `message` must never contain keys, IP
+ * addresses, usernames, or other sensitive state. Always carries Retry-After
+ * and Cache-Control: no-store so clients retry rather than blindly repeating.
+ */
+export function serviceUnavailable(message: string, retryAfterSeconds = 10): Response {
+  const seconds = Math.max(1, Math.ceil(retryAfterSeconds));
+  return new Response(JSON.stringify({ ok: false, error: message }), {
+    status: 503,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "retry-after": String(seconds),
+      "cache-control": "no-store",
+    },
+  });
+}

@@ -17,6 +17,7 @@ import {
   hasClientIdentity,
   readJsonObjectBounded,
   RequestBodyTooLargeError,
+  serviceUnavailable,
   tooManyRequests,
   userAgent,
 } from "@/lib/request";
@@ -48,11 +49,20 @@ function json(status: number, body: Record<string, unknown>) {
 export async function POST(req: Request) {
   const ip = clientIp(req);
   const identified = hasClientIdentity(ip);
+
+  // Production fail-closed: without a trusted proxy the client identity is
+  // unavailable. Refuse sign-in before consuming any IP or account rate-limit
+  // bucket and before password verification, so unidentified clients never
+  // share one global bucket. Local development keeps a practical per-client
+  // bucket keyed on the shared "unknown"/"local" identity.
+  if (config.isProduction && !identified) {
+    return serviceUnavailable("Sign-in is temporarily unavailable. Please try again later.");
+  }
+
   const ipKey = `login:ip:${hashIp(ip)}`;
 
   // Per-IP volumetric throttle. Always applied (unidentified local dev clients
-  // share the "unknown" bucket, which is acceptable for local use; production
-  // without a trusted proxy fails closed below for the per-account bucket).
+  // share the "unknown" bucket, which is acceptable for local use).
   const ipLimit = await rateLimitHit(ipKey, 10, 900);
   if (!ipLimit.allowed) {
     return tooManyRequests(ipLimit.retryAfterSeconds, "Too many sign-in attempts. Please try again later.");

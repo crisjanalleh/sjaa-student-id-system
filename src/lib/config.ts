@@ -34,10 +34,21 @@ function intEnv(name: string, fallback: number): number {
 const TRUSTED_PROXY_HEADERS = ["cf-connecting-ip", "x-real-ip", "x-forwarded-for"] as const;
 type TrustedProxyHeader = (typeof TRUSTED_PROXY_HEADERS)[number];
 
-function trustedProxyHeaderEnv(): TrustedProxyHeader {
-  const raw = (process.env.TRUSTED_PROXY_HEADER || "x-forwarded-for").trim().toLowerCase();
-  if ((TRUSTED_PROXY_HEADERS as readonly string[]).includes(raw)) {
-    return raw as TrustedProxyHeader;
+export function trustedProxyHeaderEnv(): TrustedProxyHeader {
+  const raw = process.env.TRUSTED_PROXY_HEADER;
+  if (!raw || raw.trim() === "") return "x-forwarded-for";
+  const value = raw.trim().toLowerCase();
+  if ((TRUSTED_PROXY_HEADERS as readonly string[]).includes(value)) {
+    return value as TrustedProxyHeader;
+  }
+  // A typo'd or unsupported explicit header must never silently fall back to a
+  // different trust boundary. Fail fast only when the operator has opted into
+  // trusted-proxy mode; with TRUSTED_PROXY=false (local direct dev) the header
+  // is ignored and the default is used so local development stays usable.
+  if (process.env.TRUSTED_PROXY === "true") {
+    throw new Error(
+      `Unsupported TRUSTED_PROXY_HEADER "${raw}". Supported values: cf-connecting-ip, x-real-ip, x-forwarded-for.`,
+    );
   }
   return "x-forwarded-for";
 }

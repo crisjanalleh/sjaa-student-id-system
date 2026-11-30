@@ -14,6 +14,7 @@ import {
   hasClientIdentity,
   readFormDataBounded,
   RequestBodyTooLargeError,
+  serviceUnavailable,
   tooManyRequests,
 } from "@/lib/request";
 import { hasErrors, validateApplicationFields, type FieldErrors } from "@/lib/validate";
@@ -33,11 +34,10 @@ function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status });
 }
 
+// Standard 503 capacity response shared by intake-gated routes: Retry-After +
+// Cache-Control: no-store, distinct from rate-limit 429 responses.
 function busy() {
-  return NextResponse.json(
-    { ok: false, error: "Many students are submitting right now. Please wait a few seconds and press Submit again — your details are kept." },
-    { status: 503, headers: { "Retry-After": "10" } },
-  );
+  return serviceUnavailable("Many students are submitting right now. Please wait a few seconds and press Submit again — your details are kept.");
 }
 
 // Control-flow signals thrown inside the intake permit so the outer handler can

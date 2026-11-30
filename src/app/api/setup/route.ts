@@ -5,8 +5,10 @@ import { hashPassword, safeEqual } from "@/lib/crypto";
 import { rateLimitHit } from "@/lib/rate-limit";
 import {
   clientIp,
+  hasClientIdentity,
   readJsonObjectBounded,
   RequestBodyTooLargeError,
+  serviceUnavailable,
   tooManyRequests,
 } from "@/lib/request";
 import { cleanText } from "@/lib/validate";
@@ -36,6 +38,14 @@ export async function POST(req: Request) {
       ok: false,
       error: "Browser setup is disabled. Use the server CLI: npx tsx scripts/create-admin.ts",
     });
+  }
+
+  // Production fail-closed: when setup is protected by SETUP_SECRET and the
+  // client identity is unavailable (no trusted proxy), refuse setup before
+  // consuming the shared setup rate-limit bucket. Local development keeps the
+  // shared "unknown" bucket so setup remains usable on a single machine.
+  if (config.isProduction && !hasClientIdentity(ip)) {
+    return serviceUnavailable("Browser setup is temporarily unavailable. Please try again later.");
   }
 
   const throttle = await rateLimitHit(`setup:${hashIp(ip)}`, 8, 3600);

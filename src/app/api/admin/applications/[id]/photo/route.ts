@@ -18,6 +18,7 @@ import {
   clientIp,
   readFormDataBounded,
   RequestBodyTooLargeError,
+  serviceUnavailable,
 } from "@/lib/request";
 
 export const runtime = "nodejs";
@@ -91,6 +92,13 @@ export async function GET(
  * Administrator photo correction is permitted before print reservation only.
  * The replacement always returns the record to Pending for fresh review.
  */
+class IntakeBodyError extends Error {
+  constructor(public status: number, public message: string) {
+    super(message);
+    this.name = "IntakeBodyError";
+  }
+}
+
 export async function PUT(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -103,37 +111,37 @@ export async function PUT(
   const id = Number.parseInt(rawId, 10);
   if (!Number.isInteger(id) || id <= 0) return json(400, { ok: false, error: "Invalid application id." });
 
-  let formData: FormData;
+  let processed!: { storageKey: string; bytes: number };
+  let reason = "";
   try {
-    formData = await readFormDataBounded(req, 7 * 1024 * 1024);
-  } catch (err) {
-    if (err instanceof RequestBodyTooLargeError) {
-      return json(413, { ok: false, error: "The request is too large. Replacement photos must be 5 MB or smaller." });
-    }
-    return json(400, { ok: false, error: "Malformed request." });
-  }
-  const photo = formData.get("photo");
-  const reason = cleanText(formData.get("reason"));
-  if (reason.length < 8 || reason.length > 500) {
-    return json(422, { ok: false, error: "A correction reason of 8 to 500 characters is required." });
-  }
-  if (!(photo instanceof File) || photo.size === 0) {
-    return json(422, { ok: false, error: "A replacement photo file is required." });
-  }
-  if (photo.size > 5 * 1024 * 1024) {
-    return json(413, { ok: false, error: "Replacement photo must be 5 MB or smaller." });
-  }
-
-  let processed: { storageKey: string; bytes: number };
-  try {
-    const buffer = Buffer.from(await photo.arrayBuffer());
-    processed = await withIntakeSlot(
-      () => processStudentPhoto({ buffer, byteLength: buffer.length }),
-      { signal: req.signal },
-    );
+    const result = await withIntakeSlot(async () => {
+      // Bounded request parsing happens inside the permit so a request waiting
+      // for image-processing capacity never retains a parsed multipart body.
+      const formData = await readFormDataBounded(req, 7 * 1024 * 1024);
+      const photo = formData.get("photo");
+      reason = cleanText(formData.get("reason"));
+      if (reason.length < 8 || reason.length > 500) {
+        throw new IntakeBodyError(422, "A correction reason of 8 to 500 characters is required.");
+      }
+      if (!(photo instanceof File) || photo.size === 0) {
+        throw new IntakeBodyError(422, "A replacement photo file is required.");
+      }
+      if (photo.size > 5 * 1024 * 1024) {
+        throw new IntakeBodyError(413, "Replacement photo must be 5 MB or smaller.");
+      }
+      const buffer = Buffer.from(await photo.arrayBuffer());
+      return processStudentPhoto({ buffer, byteLength: buffer.length });
+    }, { signal: req.signal });
+    processed = result;
   } catch (err) {
     if (err instanceof IntakeBusyError) {
-      return json(503, { ok: false, error: "The image processor is busy right now. Please try again in a few seconds." });
+      return serviceUnavailable("The image processor is busy right now. Please try again in a few seconds.");
+    }
+    if (err instanceof IntakeBodyError) {
+      return json(err.status, { ok: false, error: err.message });
+    }
+    if (err instanceof RequestBodyTooLargeError) {
+      return json(413, { ok: false, error: "The request is too large. Replacement photos must be 5 MB or smaller." });
     }
     if (err instanceof PhotoError) return json(err.status, { ok: false, error: err.message });
     return json(422, { ok: false, error: "The photo could not be processed." });
