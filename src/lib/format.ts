@@ -52,7 +52,8 @@ export function fullName(parts: {
   lastName: string;
   suffix?: string | null;
 }): string {
-  const mi = parts.middleName ? ` ${parts.middleName.charAt(0)}.` : "";
+  const mi = parts.middleName ? `${parts.middleName.charAt(0)}.` : "";
   const sfx = parts.suffix ? ` ${parts.suffix}` : "";
-  return `${parts.firstName}${mi} ${parts.lastName}${sfx}`.replace(/\s+/g, " ").trim();
+  const first = `${parts.firstName}${mi}`.trim();
+  return `${parts.lastName}, ${first}${sfx}`.replace(/\s+/g, " ").trim();
 }

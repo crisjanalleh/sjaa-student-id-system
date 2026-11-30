@@ -230,7 +230,19 @@ type RecentApp = {
   createdAt: Date;
 };
 
-export function RecentApplications({ rows, order }: { rows: RecentApp[]; order: "newest" | "oldest" }) {
+export function RecentApplications({ rows, order, sortBy = "", sortDir = "asc" }: { rows: RecentApp[]; order: "newest" | "oldest"; sortBy?: string; sortDir?: "asc" | "desc" }) {
+  const th = (key: string, label: string) => (
+    <th key={key} aria-sort={sortBy === key ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+      <Link
+        href={`/admin?sort=${key}&sortDir=${sortBy === key && sortDir === "asc" ? "desc" : "asc"}&applicationOrder=${order}`}
+        scroll={false}
+        className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors"
+      >
+        {label}
+        <SortIcon active={sortBy === key} dir={sortDir} />
+      </Link>
+    </th>
+  );
   return (
     <section className="card overflow-hidden lg:col-span-2" aria-labelledby="recent-apps-title">
       <SectionHead icon={Layers} title="Recent applications" id="recent-apps-title">
@@ -256,10 +268,10 @@ export function RecentApplications({ rows, order }: { rows: RecentApp[]; order: 
             <thead>
               <tr>
                 <th>Control No.</th>
-                <th>Student</th>
-                <th>Grade</th>
-                <th>Status</th>
-                <th>Submitted</th>
+                {th("name", "Student")}
+                {th("grade", "Grade")}
+                {th("status", "Status")}
+                {th("created", "Submitted")}
               </tr>
             </thead>
             <tbody>

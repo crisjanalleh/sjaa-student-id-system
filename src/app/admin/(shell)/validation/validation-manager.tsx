@@ -26,6 +26,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import SelectField from "@/components/select-field";
+import SortIcon from "@/components/sort-icon";
 import { Modal } from "@/components/modal";
 import { readJsonResponse } from "@/lib/client-response";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
@@ -79,7 +80,7 @@ const EMPTY_LISTING: Listing = {
   rows: [],
   total: 0,
   page: 1,
-  pageSize: 25,
+  pageSize: 15,
   summary: { eligible: 0, validated: 0, notYetValidated: 0, notEnrolled: 0, exempt: 0, revoked: 0 },
 };
 
@@ -97,7 +98,10 @@ const STATUS_LABEL: Record<ValidationRow["validationStatus"], string> = {
 };
 
 function studentName(row: ValidationRow) {
-  return [row.firstName, row.middleName, row.lastName, row.suffix].filter(Boolean).join(" ");
+  const mi = row.middleName ? `${row.middleName.charAt(0)}.` : "";
+  const first = `${row.firstName}${mi}`.trim();
+  const sfx = row.suffix ? ` ${row.suffix}` : "";
+  return `${row.lastName}, ${first}${sfx}`.replace(/\s+/g, " ").trim();
 }
 
 function dateLabel(value: string | null) {
@@ -145,6 +149,7 @@ export default function ValidationManager({
   const [historicalEntry, setHistoricalEntry] = useState(false);
   const [historicalCorrection, setHistoricalCorrection] = useState(false);
   const [physicalStampVerified, setPhysicalStampVerified] = useState(false);
+  const [sort, setSort] = useState<{ key: "student" | "grade" | "appStatus" | "validation" | "validated"; dir: "asc" | "desc" }>({ key: "student", dir: "asc" });
 
   const selectedTerm = useMemo(
     () => terms.find((term) => String(term.id) === termId) ?? null,
@@ -178,7 +183,7 @@ export default function ValidationManager({
           rows: data.rows ?? [],
           total: data.total ?? 0,
           page: data.page ?? 1,
-          pageSize: data.pageSize ?? 25,
+          pageSize: data.pageSize ?? 15,
           summary: data.summary ?? EMPTY_LISTING.summary,
         });
       })
@@ -358,6 +363,42 @@ export default function ValidationManager({
 
   const hasFilters = Boolean(search || searchText || grade || strand || status);
 
+  const sortedRows = useMemo(() => {
+    const dir = sort.dir === "asc" ? 1 : -1;
+    const val = (r: ValidationRow): string => {
+      switch (sort.key) {
+        case "student": return studentName(r).toLowerCase();
+        case "grade": return `${r.gradeLevel} ${r.trackStrand ?? ""}`.toLowerCase();
+        case "appStatus": return r.applicationStatus.toLowerCase();
+        case "validation": return r.validationStatus;
+        case "validated": return r.validatedAt ?? "";
+      }
+      return "";
+    };
+    return [...listing.rows].sort((a, b) => {
+      const va = val(a), vb = val(b);
+      if (va < vb) return -1 * dir;
+      if (va > vb) return 1 * dir;
+      return a.id - b.id;
+    });
+  }, [listing.rows, sort]);
+
+  function toggleSort(key: (typeof sort)["key"]) {
+    setSort((current) => ({ key, dir: current.key === key && current.dir === "asc" ? "desc" : "asc" }));
+  }
+  const sortTh = (key: (typeof sort)["key"], label: string, right = false) => (
+    <th className={right ? "!text-right" : undefined} aria-sort={sort.key === key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button
+        type="button"
+        onClick={() => toggleSort(key)}
+        className={`inline-flex items-center gap-1.5 no-underline font-bold transition-colors ${right ? "flex-row-reverse" : ""}`}
+      >
+        {label}
+        <SortIcon active={sort.key === key} dir={sort.dir} />
+      </button>
+    </th>
+  );
+
   return (
     <div className="mx-auto max-w-7xl space-y-6 pb-12">
       {/* Breadcrumb & Page Head */}
@@ -464,7 +505,7 @@ export default function ValidationManager({
                     <p className="text-muted text-[10px] font-semibold tabular-nums">{pct}% of eligible</p>
                   )}
                   {item.key === "" && listing.summary.eligible > 0 && (
-                    <p className="text-muted text-[10px] font-semibold">{listing.pageSize ?? 25} per page</p>
+                    <p className="text-muted text-[10px] font-semibold">{listing.pageSize ?? 15} per page</p>
                   )}
                 </button>
               );
@@ -769,16 +810,16 @@ export default function ValidationManager({
                 <table className="tbl">
                   <thead>
                     <tr>
-                      <th>Student</th>
-                      <th>Grade / Strand</th>
-                      <th>ID Status</th>
-                      <th>Validation</th>
-                      <th>Validated Date / By</th>
+                      {sortTh("student", "Student")}
+                      {sortTh("grade", "Grade / Strand")}
+                      {sortTh("appStatus", "ID Status")}
+                      {sortTh("validation", "Validation")}
+                      {sortTh("validated", "Validated Date / By")}
                       <th className="!text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {listing.rows.map((row) => (
+                    {sortedRows.map((row) => (
                       <tr key={row.id}>
                         <td>
                           <p className="font-bold text-[var(--ink)]">{studentName(row)}</p>

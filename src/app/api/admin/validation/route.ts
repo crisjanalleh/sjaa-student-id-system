@@ -29,7 +29,7 @@ export const dynamic = "force-dynamic";
 
 const ELIGIBLE_STATUSES = ["approved", "printed", "claimed"] as const;
 const VALIDATION_ACTIONS = ["validated", "not_enrolled", "exempt", "revoked", "correct", "historical_validated", "historical_correction"] as const;
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 15;
 
 function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status });

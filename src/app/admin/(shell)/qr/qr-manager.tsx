@@ -124,6 +124,8 @@ export default function QrManager({
   tokens,
   csrfToken,
   dateOrder,
+  sortBy = "",
+  sortDir = "asc",
   page,
   totalPages,
   schoolYears,
@@ -132,6 +134,8 @@ export default function QrManager({
   tokens: TokenRow[];
   csrfToken: string;
   dateOrder: "newest" | "oldest";
+  sortBy?: string;
+  sortDir?: "asc" | "desc";
   page: number;
   totalPages: number;
   schoolYears: string[];
@@ -632,11 +636,27 @@ export default function QrManager({
               </colgroup>
               <thead>
                 <tr>
-                  <th className="qr-token-label">Label</th>
-                  <th>Status</th>
+                  <th className="qr-token-label" aria-sort={sortBy === "label" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <Link href={`/admin/qr?sort=label&sortDir=${sortBy === "label" && sortDir === "asc" ? "desc" : "asc"}&dateOrder=${dateOrder}`} scroll={false} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                      Label <SortIcon active={sortBy === "label"} dir={sortDir} />
+                    </Link>
+                  </th>
+                  <th aria-sort={sortBy === "status" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <Link href={`/admin/qr?sort=status&sortDir=${sortBy === "status" && sortDir === "asc" ? "desc" : "asc"}&dateOrder=${dateOrder}`} scroll={false} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                      Status <SortIcon active={sortBy === "status"} dir={sortDir} />
+                    </Link>
+                  </th>
                   <th>Expires</th>
-                  <th>Uses</th>
-                  <th>Created</th>
+                  <th aria-sort={sortBy === "uses" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <Link href={`/admin/qr?sort=uses&sortDir=${sortBy === "uses" && sortDir === "asc" ? "desc" : "asc"}&dateOrder=${dateOrder}`} scroll={false} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                      Uses <SortIcon active={sortBy === "uses"} dir={sortDir} />
+                    </Link>
+                  </th>
+                  <th aria-sort={sortBy === "created" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <Link href={`/admin/qr?sort=created&sortDir=${sortBy === "created" && sortDir === "asc" ? "desc" : "asc"}&dateOrder=${dateOrder}`} scroll={false} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                      Created <SortIcon active={sortBy === "created"} dir={sortDir} />
+                    </Link>
+                  </th>
                   <th className="qr-token-manage">Actions</th>
                 </tr>
               </thead>
@@ -803,7 +823,7 @@ export default function QrManager({
         )}
         <Pager
           basePath="/admin/qr"
-          params={{ dateOrder }}
+          params={{ dateOrder, sortBy, sortDir }}
           page={page}
           totalPages={totalPages}
           summary={`${ADMIN_PAGE_SIZE} per page`}

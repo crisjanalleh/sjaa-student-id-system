@@ -49,6 +49,8 @@ export default async function DashboardPage({
   if (!(await getAdminContext())) redirect("/admin/login");
   const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] ?? "" : value ?? "");
   const applicationOrder = first(params.applicationOrder) === "oldest" ? "oldest" : "newest";
+  const recentSort = ["name", "grade", "status"].includes(first(params.sort)) ? first(params.sort) : "";
+  const recentDir = first(params.sortDir) === "desc" ? "desc" : "asc";
 
   // "Now" expressed on the Philippine calendar.
   const phtNow = currentPhtDate();
@@ -70,10 +72,16 @@ export default async function DashboardPage({
       .from(studentApplications)
       .where(isNull(studentApplications.deletedAt))
       .orderBy(
-        applicationOrder === "oldest" ? asc(studentApplications.createdAt) : desc(studentApplications.createdAt),
+        recentSort === "name"
+          ? recentDir === "asc" ? asc(studentApplications.lastName) : desc(studentApplications.lastName)
+          : recentSort === "grade"
+            ? recentDir === "asc" ? asc(studentApplications.gradeLevel) : desc(studentApplications.gradeLevel)
+            : recentSort === "status"
+              ? recentDir === "asc" ? asc(studentApplications.status) : desc(studentApplications.status)
+              : applicationOrder === "oldest" ? asc(studentApplications.createdAt) : desc(studentApplications.createdAt),
         desc(studentApplications.id),
       )
-      .limit(5),
+      .limit(15),
   );
   const activityTask = settle(
     db
@@ -203,7 +211,7 @@ export default async function DashboardPage({
       )}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        {recent ? <RecentApplications rows={recent} order={applicationOrder} /> : <div className="lg:col-span-2"><SectionError title="Recent applications" /></div>}
+        {recent ? <RecentApplications rows={recent} order={applicationOrder} sortBy={recentSort} sortDir={recentDir} /> : <div className="lg:col-span-2"><SectionError title="Recent applications" /></div>}
         {activity ? <RecentActivity rows={activity} /> : <SectionError title="Recent activity" />}
       </div>
     </div>

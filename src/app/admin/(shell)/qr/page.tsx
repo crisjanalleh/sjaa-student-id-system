@@ -30,6 +30,10 @@ export default async function QrPage({
   const rawOrder = Array.isArray(params.dateOrder) ? params.dateOrder[0] : params.dateOrder;
   const rawPage = Array.isArray(params.page) ? params.page[0] : params.page;
   const dateOrder = rawOrder === "oldest" ? "oldest" : "newest";
+  const rawSortBy = Array.isArray(params.sortBy) ? params.sortBy[0] : params.sortBy;
+  const rawSortDir = Array.isArray(params.sortDir) ? params.sortDir[0] : params.sortDir;
+  const sortBy = typeof rawSortBy === "string" && ["label", "status", "uses", "created"].includes(rawSortBy) ? rawSortBy : "";
+  const sortDir = rawSortDir === "desc" ? "desc" : "asc";
   const requestedPage = Math.max(1, Number.parseInt(rawPage || "1", 10) || 1);
   const [{ total }] = await db.select({ total: sql<number>`count(*)` }).from(applicationAccessTokens);
   const totalPages = Math.max(1, Math.ceil(Number(total) / ADMIN_PAGE_SIZE));
@@ -37,7 +41,18 @@ export default async function QrPage({
   const tokens = await db
     .select({ token: applicationAccessTokens })
     .from(applicationAccessTokens)
-    .orderBy(dateOrder === "oldest" ? asc(applicationAccessTokens.createdAt) : desc(applicationAccessTokens.createdAt), desc(applicationAccessTokens.id))
+    .orderBy(
+      sortBy === "label"
+        ? sortDir === "asc" ? asc(applicationAccessTokens.label) : desc(applicationAccessTokens.label)
+        : sortBy === "status"
+          ? sortDir === "asc" ? asc(applicationAccessTokens.revokedAt) : desc(applicationAccessTokens.revokedAt)
+          : sortBy === "uses"
+            ? sortDir === "asc" ? asc(applicationAccessTokens.useCount) : desc(applicationAccessTokens.useCount)
+            : sortBy === "created"
+              ? sortDir === "asc" ? asc(applicationAccessTokens.createdAt) : desc(applicationAccessTokens.createdAt)
+              : dateOrder === "oldest" ? asc(applicationAccessTokens.createdAt) : desc(applicationAccessTokens.createdAt),
+      desc(applicationAccessTokens.id),
+    )
     .limit(ADMIN_PAGE_SIZE)
     .offset((page - 1) * ADMIN_PAGE_SIZE);
 
@@ -81,7 +96,10 @@ export default async function QrPage({
         </div>
       </div>
 
-      <QrManager tokens={serialized} csrfToken={ctx!.csrfToken} dateOrder={dateOrder} page={page} totalPages={totalPages} schoolYears={schoolYears} school={{ name: SCHOOL.name, address: SCHOOL.address, motto: SCHOOL.motto }} />
+      <QrManager tokens={serialized} csrfToken={ctx!.csrfToken} dateOrder={dateOrder}
+        sortBy={sortBy}
+        sortDir={sortDir}
+        page={page} totalPages={totalPages} schoolYears={schoolYears} school={{ name: SCHOOL.name, address: SCHOOL.address, motto: SCHOOL.motto }} />
     </div>
   );
 }

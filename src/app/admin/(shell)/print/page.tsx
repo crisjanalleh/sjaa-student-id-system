@@ -33,6 +33,10 @@ export default async function PrintSelectPage({
   const rawPage = Array.isArray(params.page) ? params.page[0] : params.page;
   const rawDateOrder = Array.isArray(params.dateOrder) ? params.dateOrder[0] : params.dateOrder;
   const dateOrder = rawDateOrder === "oldest" ? "oldest" : "newest";
+  const rawSortBy = Array.isArray(params.sortBy) ? params.sortBy[0] : params.sortBy;
+  const rawSortDir = Array.isArray(params.sortDir) ? params.sortDir[0] : params.sortDir;
+  const sortBy = typeof rawSortBy === "string" && ["cards", "template", "created"].includes(rawSortBy) ? rawSortBy : "";
+  const sortDir = rawSortDir === "desc" ? "desc" : "asc";
   const requestedPage = Math.max(1, Number.parseInt(rawPage || "1", 10) || 1);
   const notAlreadyBatched = notExists(
     db
@@ -51,9 +55,15 @@ export default async function PrintSelectPage({
       .from(printBatches)
       .leftJoin(adminUsers, eq(adminUsers.id, printBatches.createdByAdminId))
       .orderBy(
-        dateOrder === "oldest"
-          ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
-          : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`),
+        sortBy === "cards"
+          ? sortDir === "asc" ? asc(printBatches.cardCount) : desc(printBatches.cardCount)
+          : sortBy === "template"
+            ? sortDir === "asc" ? asc(printBatches.templateVersion) : desc(printBatches.templateVersion)
+            : sortBy === "created"
+              ? sortDir === "asc" ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`) : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
+              : dateOrder === "oldest"
+                ? asc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`)
+                : desc(sql`COALESCE(${printBatches.printedAt}, ${printBatches.createdAt})`),
         desc(printBatches.id),
       )
       .limit(PAGE_SIZE),
@@ -107,6 +117,14 @@ export default async function PrintSelectPage({
     approvedAt: a.approvedAt ? a.approvedAt.toISOString() : null,
   }));
 
+  const batchHref = (over: Record<string, string | undefined>) => {
+    const merged: Record<string, string | undefined> = { dateOrder, sortBy, sortDir, ...over };
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
+    const s = p.toString();
+    return s ? `/admin/print?${s}` : "/admin/print";
+  };
+
   return (
     <div className="mx-auto max-w-7xl space-y-6 pb-12">
       {/* Breadcrumb & Page Head */}
@@ -153,7 +171,7 @@ export default async function PrintSelectPage({
             Recent Batches
           </h2>
           <ListLink
-            href={`/admin/print?dateOrder=${dateOrder === "newest" ? "oldest" : "newest"}`}
+            href={batchHref({ dateOrder: dateOrder === "newest" ? "oldest" : "newest", sortBy: undefined, sortDir: undefined })}
             className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--elevated)] px-3 py-1 text-xs font-semibold text-[var(--ink)] no-underline transition-colors hover:border-[var(--academic-blue)]"
           >
             {dateOrder === "newest" ? "Newest first" : "Oldest first"}
@@ -176,10 +194,22 @@ export default async function PrintSelectPage({
               <thead>
                 <tr>
                   <th>Batch Code</th>
-                  <th>Cards</th>
-                  <th>Template</th>
+                  <th aria-sort={sortBy === "cards" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <ListLink href={batchHref({ sortBy: "cards", sortDir: sortBy === "cards" && sortDir === "asc" ? "desc" : "asc" })} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                      Cards <SortIcon active={sortBy === "cards"} dir={sortDir} />
+                    </ListLink>
+                  </th>
+                  <th aria-sort={sortBy === "template" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <ListLink href={batchHref({ sortBy: "template", sortDir: sortBy === "template" && sortDir === "asc" ? "desc" : "asc" })} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                      Template <SortIcon active={sortBy === "template"} dir={sortDir} />
+                    </ListLink>
+                  </th>
                   <th>Created By</th>
-                  <th>Created / Printed</th>
+                  <th aria-sort={sortBy === "created" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <ListLink href={batchHref({ sortBy: "created", sortDir: sortBy === "created" && sortDir === "asc" ? "desc" : "asc" })} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                      Created / Printed <SortIcon active={sortBy === "created"} dir={sortDir} />
+                    </ListLink>
+                  </th>
                   <th>Progress</th>
                   <th className="!text-right">Action</th>
                 </tr>

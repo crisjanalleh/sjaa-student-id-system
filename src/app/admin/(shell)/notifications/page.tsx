@@ -45,6 +45,8 @@ export default async function NotificationsPage({
   const status = STATUSES.includes(rawStatus as never) ? rawStatus : "";
   const type = TYPES.includes(rawType as never) ? rawType : "";
   const dateOrder = firstParam(sp.dateOrder) === "oldest" ? "oldest" : "newest";
+  const sortBy = ["type", "status", "recipient"].includes(firstParam(sp.sortBy)) ? firstParam(sp.sortBy) : "";
+  const sortDir = firstParam(sp.sortDir) === "desc" ? "desc" : "asc";
   const page = Math.max(1, Number.parseInt(firstParam(sp.page) || "1", 10) || 1);
 
   const conditions: SQL[] = [];
@@ -84,12 +86,21 @@ export default async function NotificationsPage({
       eq(studentApplications.id, notificationLogs.applicationId),
     )
     .where(where)
-    .orderBy(dateOrder === "oldest" ? asc(notificationLogs.createdAt) : desc(notificationLogs.createdAt), desc(notificationLogs.id))
+    .orderBy(
+      sortBy === "type"
+        ? sortDir === "asc" ? asc(notificationLogs.notificationType) : desc(notificationLogs.notificationType)
+        : sortBy === "status"
+          ? sortDir === "asc" ? asc(notificationLogs.sentStatus) : desc(notificationLogs.sentStatus)
+          : sortBy === "recipient"
+            ? sortDir === "asc" ? asc(notificationLogs.recipientEmail) : desc(notificationLogs.recipientEmail)
+            : dateOrder === "oldest" ? asc(notificationLogs.createdAt) : desc(notificationLogs.createdAt),
+      desc(notificationLogs.id),
+    )
     .limit(PAGE_SIZE)
     .offset((safePage - 1) * PAGE_SIZE);
 
   const qs = (over: Record<string, string | undefined>) => {
-    const merged: Record<string, string | undefined> = { status, type, dateOrder, page: undefined, ...over };
+    const merged: Record<string, string | undefined> = { status, type, dateOrder, sortBy, sortDir, page: undefined, ...over };
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     const s = p.toString();
@@ -193,9 +204,17 @@ export default async function NotificationsPage({
               <thead>
                 <tr>
                   <th>Control No.</th>
-                  <th>Type</th>
+                  <th aria-sort={sortBy === "type" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <ListLink href={`/admin/notifications${qs({ sortBy: "type", sortDir: sortBy === "type" && sortDir === "asc" ? "desc" : "asc", dateOrder: undefined })}`} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                      Type <SortIcon active={sortBy === "type"} dir={sortDir} />
+                    </ListLink>
+                  </th>
                   <th>Recipient</th>
-                  <th>Status</th>
+                  <th aria-sort={sortBy === "status" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <ListLink href={`/admin/notifications${qs({ sortBy: "status", sortDir: sortBy === "status" && sortDir === "asc" ? "desc" : "asc", dateOrder: undefined })}`} className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors">
+                      Status <SortIcon active={sortBy === "status"} dir={sortDir} />
+                    </ListLink>
+                  </th>
                   <th>Detail</th>
                   <th aria-sort={dateOrder === "newest" ? "descending" : "ascending"}>
                     <ListLink

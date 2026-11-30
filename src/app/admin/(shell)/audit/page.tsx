@@ -53,6 +53,8 @@ export default async function AuditLogsPage({
   const from = validDate(rawFrom) ? rawFrom : "";
   const to = validDate(rawTo) ? rawTo : "";
   const dateOrder = firstParam(sp.dateOrder) === "oldest" ? "oldest" : "newest";
+  const sortBy = ["actor", "action"].includes(firstParam(sp.sortBy)) ? firstParam(sp.sortBy) : "";
+  const sortDir = firstParam(sp.sortDir) === "desc" ? "desc" : "asc";
   const page = Math.max(1, Number.parseInt(firstParam(sp.page) || "1", 10) || 1);
 
   const conditions: SQL[] = [];
@@ -75,14 +77,21 @@ export default async function AuditLogsPage({
     .from(auditLogs)
     .leftJoin(adminUsers, eq(adminUsers.id, auditLogs.adminUserId))
     .where(where)
-    .orderBy(dateOrder === "oldest" ? asc(auditLogs.createdAt) : desc(auditLogs.createdAt), desc(auditLogs.id))
+    .orderBy(
+      sortBy === "actor"
+        ? sortDir === "asc" ? asc(adminUsers.fullName) : desc(adminUsers.fullName)
+        : sortBy === "action"
+          ? sortDir === "asc" ? asc(auditLogs.action) : desc(auditLogs.action)
+          : dateOrder === "oldest" ? asc(auditLogs.createdAt) : desc(auditLogs.createdAt),
+      desc(auditLogs.id),
+    )
     .limit(PAGE_SIZE)
     .offset((safePage - 1) * PAGE_SIZE);
 
   const entityTypes = Object.keys(ENTITY_LABELS) as (keyof typeof ENTITY_LABELS)[];
 
   const qs = (over: Record<string, string | undefined>) => {
-    const merged: Record<string, string | undefined> = { action, entity, from, to, dateOrder, page: undefined, ...over };
+    const merged: Record<string, string | undefined> = { action, entity, from, to, dateOrder, sortBy, sortDir, page: undefined, ...over };
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     const s = p.toString();
@@ -209,8 +218,24 @@ export default async function AuditLogsPage({
                       <SortIcon active dir={dateOrder === "newest" ? "desc" : "asc"} />
                     </ListLink>
                   </th>
-                  <th>Actor</th>
-                  <th>Activity</th>
+                  <th aria-sort={sortBy === "actor" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <ListLink
+                      href={`/admin/audit${qs({ sortBy: "actor", sortDir: sortBy === "actor" && sortDir === "asc" ? "desc" : "asc", dateOrder: undefined })}`}
+                      className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors"
+                    >
+                      Actor
+                      <SortIcon active={sortBy === "actor"} dir={sortDir} />
+                    </ListLink>
+                  </th>
+                  <th aria-sort={sortBy === "action" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                    <ListLink
+                      href={`/admin/audit${qs({ sortBy: "action", sortDir: sortBy === "action" && sortDir === "asc" ? "desc" : "asc", dateOrder: undefined })}`}
+                      className="inline-flex items-center gap-1.5 no-underline font-bold transition-colors"
+                    >
+                      Activity
+                      <SortIcon active={sortBy === "action"} dir={sortDir} />
+                    </ListLink>
+                  </th>
                   <th>Record Affected</th>
                   <th>Details</th>
                 </tr>
