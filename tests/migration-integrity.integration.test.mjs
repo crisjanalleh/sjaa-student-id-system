@@ -238,7 +238,10 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
       );
       assert.equal(columns.length, 1);
       assert.equal(String(columns[0].column_type).toLowerCase(), "enum('landscape','portrait')");
-      assert.equal(columns[0].column_default, "portrait");
+      assert.ok(
+        ["portrait", "'portrait'"].includes(String(columns[0].column_default)),
+        "orientation default should be portrait, with MariaDB metadata quotes allowed",
+      );
       const [rows] = await connection.query("SELECT orientation FROM id_template_config");
       assert.deepEqual(rows, [{ orientation: "portrait" }]);
     });
@@ -394,6 +397,7 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
     });
 
     const correctiveMigrations = [
+      "migrate-semester-validation-and-corrections.ts",
       "migrate-validation-card-snapshots.ts",
       "migrate-validation-reason-check.ts",
     ];

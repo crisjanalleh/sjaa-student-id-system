@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "test:validation": "tsx --test tests/semester-validation.test.ts",
-    "test:migrations": "tsx --test tests/migrate-all.test.ts",
+    "test:migrations": "tsx --test tests/migrate-all.test.ts tests/migration-reason-check-definitions.test.ts",
     "test:repair-student-records": "tsx --test tests/student-record-repair.test.ts",
     "test:print-pagination": "tsx --test tests/print-pagination.test.ts",
     "test:print-review": "tsx --test tests/print-review-state.test.ts",
