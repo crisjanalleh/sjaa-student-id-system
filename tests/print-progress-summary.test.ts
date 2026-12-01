@@ -22,97 +22,118 @@ function batch(
   };
 }
 
+function aggregate(
+  batchId: number,
+  state: PrintProgressSummaryRow["state"],
+  count: number | string,
+): PrintProgressSummaryRow {
+  return { batchId, state, count };
+}
+
 function pageLoader(rows: PrintProgressSummaryRow[]) {
-  const calls: number[][] = [];
+  const calls: { batchIds: number[]; staleBefore: Date }[] = [];
   return {
     calls,
-    load: async (batchIds: number[]) => {
-      calls.push(batchIds);
+    load: async (batchIds: number[], cutoff: Date) => {
+      calls.push({ batchIds, staleBefore: cutoff });
       return rows.filter((row) => batchIds.includes(row.batchId));
     },
   };
 }
 
-test("an older visible page gets progress summaries even when newer batches exist", async () => {
+const ready = async () => {};
+
+test("an older visible page gets progress summaries when newer batches exist", async () => {
   const visible = [batch(4)];
   const loader = pageLoader([
-    { batchId: 4, state: "printed", updatedAt: new Date("2026-10-01T00:00:00.000Z") },
-    { batchId: 99, state: "printed", updatedAt: new Date("2026-11-29T00:00:00.000Z") },
+    aggregate(4, "printed", 1),
+    aggregate(99, "printed", 3),
   ]);
 
-  const summaries = await summariseBatchPage(visible, loader.load, staleBefore);
+  const summaries = await summariseBatchPage(visible, ready, loader.load, staleBefore);
 
-  assert.deepEqual(loader.calls, [[4]]);
+  assert.deepEqual(loader.calls, [{ batchIds: [4], staleBefore }]);
   assert.equal(summaries[0]?.batchId, 4);
   assert.equal(summaries[0]?.status, "in-progress");
   assert.equal(summaries[0]?.printed, 1);
 });
 
-test("alternative sort pages summarize the actual visible batch IDs", async () => {
-  // This order represents a page selected by card-count/template sorting.
+test("summaries follow the supplied page order rather than aggregate order", async () => {
   const visible = [batch(31, 1), batch(8, 4)];
   const loader = pageLoader([
-    { batchId: 31, state: "printed", updatedAt: new Date("2026-11-29T00:00:00.000Z") },
-    { batchId: 8, state: "printing", updatedAt: new Date("2026-11-30T00:00:00.001Z") },
-    { batchId: 100, state: "printed", updatedAt: new Date("2026-11-29T00:00:00.000Z") },
+    aggregate(8, "printing", 1),
+    aggregate(31, "printed", 1),
   ]);
 
-  const summaries = await summariseBatchPage(visible, loader.load, staleBefore);
+  const summaries = await summariseBatchPage(visible, ready, loader.load, staleBefore);
 
-  assert.deepEqual(loader.calls, [[31, 8]]);
   assert.deepEqual(summaries.map((summary) => summary.batchId), [31, 8]);
   assert.deepEqual(summaries.map((summary) => summary.status), ["ready", "printing"]);
 });
 
-test("mixed page receives exactly one summary per batch in supplied order", async () => {
+test("one aggregate load receives all visible IDs and returns one summary per batch", async () => {
   const visible = [batch(17), batch(3), batch(25)];
   const loader = pageLoader([
-    { batchId: 17, state: "printed", updatedAt: new Date("2026-11-29T00:00:00.000Z") },
-    { batchId: 25, state: "printing", updatedAt: new Date("2026-11-30T00:00:00.001Z") },
+    aggregate(17, "printed", 1),
+    aggregate(25, "printing", 2),
   ]);
 
-  const summaries = await summariseBatchPage(visible, loader.load, staleBefore);
+  const summaries = await summariseBatchPage(visible, ready, loader.load, staleBefore);
 
+  assert.equal(loader.calls.length, 1);
+  assert.deepEqual(loader.calls[0]?.batchIds, [17, 3, 25]);
   assert.equal(summaries.length, visible.length);
   assert.deepEqual(summaries.map((summary) => summary.batchId), [17, 3, 25]);
-  assert.equal(new Set(summaries.map((summary) => summary.batchId)).size, visible.length);
   assert.deepEqual(summaries.map((summary) => summary.status), ["in-progress", "not-started", "printing"]);
 });
 
-test("a batch without progress rows gets a valid not-started summary", async () => {
+test("a batch without progress aggregates gets a not-started summary", async () => {
   const loader = pageLoader([]);
-  const [summary] = await summariseBatchPage([batch(12, 5)], loader.load, staleBefore);
+  const [summary] = await summariseBatchPage([batch(12, 5)], ready, loader.load, staleBefore);
 
-  assert.deepEqual(loader.calls, [[12]]);
   assert.deepEqual(
     { status: summary?.status, printed: summary?.printed, printing: summary?.printing, queued: summary?.queued },
     { status: "not-started", printed: 0, printing: 0, queued: 5 },
   );
 });
 
-test("empty page returns without asking the data source for an empty IN list", async () => {
+test("empty pages skip both table initialization and aggregate loading", async () => {
+  let readyCalls = 0;
   const loader = pageLoader([]);
-  assert.deepEqual(await summariseBatchPage([], loader.load, staleBefore), []);
+  const summaries = await summariseBatchPage(
+    [],
+    async () => { readyCalls++; },
+    loader.load,
+    staleBefore,
+  );
+
+  assert.deepEqual(summaries, []);
+  assert.equal(readyCalls, 0);
   assert.deepEqual(loader.calls, []);
 });
 
-test("stale printing rows are excluded from current printing totals", async () => {
-  const loader = pageLoader([
-    { batchId: 22, state: "printing", updatedAt: new Date("2026-11-29T23:59:59.999Z") },
-  ]);
-  const [summary] = await summariseBatchPage([batch(22)], loader.load, staleBefore);
+test("the aggregate loader receives the cutoff and excludes stale printing counts", async () => {
+  const calls: { batchIds: number[]; cutoff: Date }[] = [];
+  const staleUpdatedAt = new Date("2026-11-29T23:59:59.999Z");
+  const loadAggregates = async (batchIds: number[], cutoff: Date) => {
+    calls.push({ batchIds, cutoff });
+    return staleUpdatedAt > cutoff ? [aggregate(22, "printing", 1)] : [];
+  };
 
+  const [summary] = await summariseBatchPage([batch(22)], ready, loadAggregates, staleBefore);
+
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { batchIds: [22], cutoff: staleBefore });
   assert.equal(summary?.status, "not-started");
   assert.equal(summary?.printing, 0);
   assert.equal(summary?.queued, 3);
 });
 
-test("a completed batch remains completed with all cards printed", async () => {
-  const loader = pageLoader([
-    { batchId: 41, state: "printing", updatedAt: new Date("2026-11-29T23:59:00.000Z") },
-  ]);
+test("a completed batch overrides per-card progress", async () => {
+  const loader = pageLoader([aggregate(41, "printing", 1)]);
   const [summary] = await summariseBatchPage(
     [batch(41, 3, new Date("2026-11-29T23:00:00.000Z"))],
+    ready,
     loader.load,
     staleBefore,
   );
@@ -121,4 +142,26 @@ test("a completed batch remains completed with all cards printed", async () => {
     { status: summary?.status, printed: summary?.printed, printing: summary?.printing, queued: summary?.queued, percent: summary?.percent },
     { status: "completed", printed: 3, printing: 0, queued: 0, percent: 100 },
   );
+});
+
+test("numeric and string-like aggregate counts are normalized", async () => {
+  const loader = pageLoader([
+    aggregate(52, "printed", "2"),
+    aggregate(52, "printing", 1),
+  ]);
+  const [summary] = await summariseBatchPage([batch(52)], ready, loader.load, staleBefore);
+
+  assert.deepEqual(
+    { status: summary?.status, printed: summary?.printed, printing: summary?.printing, queued: summary?.queued },
+    { status: "printing", printed: 2, printing: 1, queued: 0 },
+  );
+});
+
+test("zero-card batches have no invalid percentage", async () => {
+  const loader = pageLoader([]);
+  const [summary] = await summariseBatchPage([batch(61, 0)], ready, loader.load, staleBefore);
+
+  assert.equal(summary?.status, "not-started");
+  assert.equal(summary?.percent, 0);
+  assert.equal(Number.isFinite(summary?.percent), true);
 });

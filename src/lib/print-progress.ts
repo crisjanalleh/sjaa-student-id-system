@@ -44,24 +44,28 @@ function cutoff() {
   return new Date(Date.now() - STALE_MS);
 }
 
-async function summariesFor(batches: PrintBatchSummaryRecord[]): Promise<PrintSummary[]> {
-  const staleBefore = cutoff();
+async function summariesFor(
+  batches: PrintBatchSummaryRecord[],
+  staleBefore = cutoff(),
+): Promise<PrintSummary[]> {
   return summariseBatchPage(
     batches,
-    async (batchIds) =>
+    ensureTable,
+    async (batchIds, cutoffTime) =>
       (await db
         .select({
           batchId: printItemProgress.batchId,
           state: printItemProgress.state,
-          updatedAt: printItemProgress.updatedAt,
+          count: sql<number | string>`COUNT(*)`,
         })
         .from(printItemProgress)
         .where(
           and(
             inArray(printItemProgress.batchId, batchIds),
-            sql`(${printItemProgress.state} = 'printed' OR (${printItemProgress.state} = 'printing' AND ${printItemProgress.updatedAt} > ${staleBefore}))`,
+            sql`(${printItemProgress.state} = 'printed' OR (${printItemProgress.state} = 'printing' AND ${printItemProgress.updatedAt} > ${cutoffTime}))`,
           ),
-        )) as PrintProgressSummaryRow[],
+        )
+        .groupBy(printItemProgress.batchId, printItemProgress.state)) as PrintProgressSummaryRow[],
     staleBefore,
   );
 }
@@ -69,7 +73,6 @@ async function summariesFor(batches: PrintBatchSummaryRecord[]): Promise<PrintSu
 export async function listSummariesForBatches(
   batches: PrintBatchSummaryRecord[],
 ): Promise<PrintSummary[]> {
-  await ensureTable();
   return summariesFor(batches);
 }
 
@@ -81,16 +84,17 @@ export async function listRecentSummaries(limit = 10): Promise<PrintSummary[]> {
 
 export async function listActiveSummaries(): Promise<PrintSummary[]> {
   await ensureTable();
+  const staleBefore = cutoff();
   const active = await db
     .selectDistinct({ batchId: printItemProgress.batchId })
     .from(printItemProgress)
-    .where(and(eq(printItemProgress.state, "printing"), gt(printItemProgress.updatedAt, cutoff())));
+    .where(and(eq(printItemProgress.state, "printing"), gt(printItemProgress.updatedAt, staleBefore)));
   if (active.length === 0) return [];
   const batches = await db
     .select()
     .from(printBatches)
     .where(inArray(printBatches.id, active.map((row) => row.batchId)));
-  return (await summariesFor(batches)).filter((summary) => summary.status === "printing");
+  return (await summariesFor(batches, staleBefore)).filter((summary) => summary.status === "printing");
 }
 
 export async function getPrintDetail(batchId: number): Promise<PrintDetail | null> {
@@ -108,11 +112,17 @@ export async function getPrintDetail(batchId: number): Promise<PrintDetail | nul
     db.select().from(printItemProgress).where(eq(printItemProgress.batchId, batchId)),
   ]);
 
-  const limit = cutoff();
+  const staleBefore = cutoff();
   const stateOf = new Map<number, PrintItemState>();
+  const summaryCounts = { printed: 0, printing: 0 };
   for (const row of progress) {
-    if (row.state === "printed") stateOf.set(row.batchItemId, "printed");
-    else if (row.state === "printing" && row.updatedAt > limit) stateOf.set(row.batchItemId, "printing");
+    if (row.state === "printed") {
+      stateOf.set(row.batchItemId, "printed");
+      summaryCounts.printed++;
+    } else if (row.state === "printing" && row.updatedAt > staleBefore) {
+      stateOf.set(row.batchItemId, "printing");
+      summaryCounts.printing++;
+    }
   }
 
   let queuePosition = 0;
@@ -129,17 +139,10 @@ export async function getPrintDetail(batchId: number): Promise<PrintDetail | nul
     };
   });
 
-  const summary = summariseBatchProgress(
-    batch,
-    progress
-      .filter((row) => row.state === "printed" || row.state === "printing")
-      .map((row) => ({
-        batchId,
-        state: row.state as PrintItemState,
-        updatedAt: row.updatedAt,
-      })),
-    cutoff(),
-  );
+  const summary = summariseBatchProgress(batch, [
+    { batchId, state: "printed", count: summaryCounts.printed },
+    { batchId, state: "printing", count: summaryCounts.printing },
+  ]);
   return { ...summary, setSize: PRINT_SET_SIZE, printedAt: batch.printedAt?.toISOString() ?? null, items: rows };
 }
 
