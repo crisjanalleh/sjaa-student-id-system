@@ -22,6 +22,7 @@ export const MIGRATION_DEPENDENCIES = Object.freeze({
   "migrate-notification-acknowledgement.ts": [],
   "migrate-portrait-template.ts": ["migrate-template-orientation.ts"],
   "migrate-print-progress-foreign-key.ts": [],
+  "migrate-print-run-identity.ts": ["migrate-print-progress-foreign-key.ts"],
   "migrate-semester-validation-and-corrections.ts": [],
   "migrate-session-expiry-indexes.ts": [],
   "migrate-student-signature.ts": [],

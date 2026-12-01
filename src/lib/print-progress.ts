@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { applicationListColumns } from "@/db/columns";
-import { printBatchItems, printBatches, printItemProgress, studentApplications } from "@/db/schema";
+import { printBatchItems, printBatchRuns, printBatches, printItemProgress, studentApplications } from "@/db/schema";
 import { fullName } from "@/lib/format";
 import {
   PRINT_SET_SIZE,
@@ -24,19 +25,28 @@ const STALE_MS = 12 * 60 * 60 * 1000;
 let tableReady: Promise<unknown> | null = null;
 // Ensure legacy installations have the same table definition as the Drizzle schema.
 function ensureTable() {
-  tableReady ??= db
-    .execute(sql`CREATE TABLE IF NOT EXISTS print_item_progress (
+  tableReady ??= (async () => {
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS print_batch_runs (
+      batch_id INT NOT NULL PRIMARY KEY,
+      run_id VARCHAR(36) NOT NULL,
+      started_at DATETIME(3) NOT NULL,
+      UNIQUE KEY print_batch_runs_run_uq (run_id),
+      CONSTRAINT print_batch_runs_batch_fk FOREIGN KEY (batch_id) REFERENCES print_batches(id) ON DELETE CASCADE
+    )`);
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS print_item_progress (
       batch_item_id INT NOT NULL PRIMARY KEY,
       batch_id INT NOT NULL,
+      run_id VARCHAR(36) NULL,
       state VARCHAR(12) NOT NULL,
       updated_at DATETIME(3) NOT NULL,
       INDEX print_item_progress_batch_state_idx (batch_id, state),
+      INDEX print_item_progress_run_idx (batch_id, run_id, state),
       CONSTRAINT print_item_progress_item_fk FOREIGN KEY (batch_item_id) REFERENCES print_batch_items(id) ON DELETE CASCADE
-    )`)
-    .catch((error) => {
-      tableReady = null;
-      throw error;
-    });
+    )`);
+  })().catch((error) => {
+    tableReady = null;
+    throw error;
+  });
   return tableReady;
 }
 
@@ -59,10 +69,17 @@ async function summariesFor(
           count: sql<number | string>`COUNT(*)`,
         })
         .from(printItemProgress)
+        .leftJoin(
+          printBatchRuns,
+          and(
+            eq(printBatchRuns.batchId, printItemProgress.batchId),
+            eq(printBatchRuns.runId, printItemProgress.runId),
+          ),
+        )
         .where(
           and(
             inArray(printItemProgress.batchId, batchIds),
-            sql`(${printItemProgress.state} = 'printed' OR (${printItemProgress.state} = 'printing' AND ${printItemProgress.updatedAt} > ${cutoffTime}))`,
+            sql`(${printItemProgress.state} = 'printed' OR (${printItemProgress.state} = 'printing' AND ${printBatchRuns.runId} IS NOT NULL AND ${printBatchRuns.startedAt} > ${cutoffTime}))`,
           ),
         )
         .groupBy(printItemProgress.batchId, printItemProgress.state)) as PrintProgressSummaryRow[],
@@ -86,9 +103,9 @@ export async function listActiveSummaries(): Promise<PrintSummary[]> {
   await ensureTable();
   const staleBefore = cutoff();
   const active = await db
-    .selectDistinct({ batchId: printItemProgress.batchId })
-    .from(printItemProgress)
-    .where(and(eq(printItemProgress.state, "printing"), gt(printItemProgress.updatedAt, staleBefore)));
+    .select({ batchId: printBatchRuns.batchId })
+    .from(printBatchRuns)
+    .where(gt(printBatchRuns.startedAt, staleBefore));
   if (active.length === 0) return [];
   const batches = await db
     .select()
@@ -102,7 +119,7 @@ export async function getPrintDetail(batchId: number): Promise<PrintDetail | nul
   const [batch] = await db.select().from(printBatches).where(eq(printBatches.id, batchId)).limit(1);
   if (!batch) return null;
 
-  const [items, progress] = await Promise.all([
+  const [items, progress, activeRun] = await Promise.all([
     db
       .select({ itemId: printBatchItems.id, app: applicationListColumns })
       .from(printBatchItems)
@@ -110,16 +127,18 @@ export async function getPrintDetail(batchId: number): Promise<PrintDetail | nul
       .where(eq(printBatchItems.batchId, batchId))
       .orderBy(asc(printBatchItems.id)),
     db.select().from(printItemProgress).where(eq(printItemProgress.batchId, batchId)),
+    db.select().from(printBatchRuns).where(eq(printBatchRuns.batchId, batchId)).limit(1),
   ]);
 
   const staleBefore = cutoff();
+  const activeRunId = activeRun[0]?.startedAt > staleBefore ? activeRun[0].runId : null;
   const stateOf = new Map<number, PrintItemState>();
   const summaryCounts = { printed: 0, printing: 0 };
   for (const row of progress) {
     if (row.state === "printed") {
       stateOf.set(row.batchItemId, "printed");
       summaryCounts.printed++;
-    } else if (row.state === "printing" && row.updatedAt > staleBefore) {
+    } else if (row.state === "printing" && row.runId === activeRunId && activeRunId !== null) {
       stateOf.set(row.batchItemId, "printing");
       summaryCounts.printing++;
     }
@@ -143,7 +162,13 @@ export async function getPrintDetail(batchId: number): Promise<PrintDetail | nul
     { batchId, state: "printed", count: summaryCounts.printed },
     { batchId, state: "printing", count: summaryCounts.printing },
   ]);
-  return { ...summary, setSize: PRINT_SET_SIZE, printedAt: batch.printedAt?.toISOString() ?? null, items: rows };
+  return {
+    ...summary,
+    setSize: PRINT_SET_SIZE,
+    printedAt: batch.printedAt?.toISOString() ?? null,
+    activeRunId,
+    items: rows,
+  };
 }
 
 type Failure = { ok: false; status: number; error: string };
@@ -151,7 +176,7 @@ type Failure = { ok: false; status: number; error: string };
 export async function startPrintRun(
   batchId: number,
   scope: "all" | number,
-): Promise<{ ok: true; started: number } | Failure> {
+): Promise<{ ok: true; started: number; runId: string } | Failure> {
   await ensureTable();
   return db.transaction(async (tx) => {
     const [batch] = await tx.select().from(printBatches).where(eq(printBatches.id, batchId)).for("update").limit(1);
@@ -160,18 +185,27 @@ export async function startPrintRun(
       return { ok: false as const, status: 409, error: "This batch has already been confirmed as printed." };
     }
 
-    const [items, progress] = await Promise.all([
+    const [items, activeRuns, progress] = await Promise.all([
       tx.select({ id: printBatchItems.id }).from(printBatchItems).where(eq(printBatchItems.batchId, batchId)).orderBy(asc(printBatchItems.id)),
+      tx.select().from(printBatchRuns).where(eq(printBatchRuns.batchId, batchId)).limit(1),
       tx.select().from(printItemProgress).where(eq(printItemProgress.batchId, batchId)),
     ]);
     const limit = cutoff();
-    if (progress.some((row) => row.state === "printing" && row.updatedAt > limit)) {
+    const activeRun = activeRuns[0];
+    if (activeRun && activeRun.startedAt > limit) {
       return {
         ok: false as const,
         status: 409,
         error: "A print run is still waiting for your confirmation. Confirm or cancel it before starting another.",
       };
     }
+    if (activeRun) {
+      await tx.delete(printBatchRuns).where(eq(printBatchRuns.batchId, batchId));
+    }
+    await tx
+      .delete(printItemProgress)
+      .where(and(eq(printItemProgress.batchId, batchId), eq(printItemProgress.state, "printing")));
+
     const printed = new Set(progress.filter((row) => row.state === "printed").map((row) => row.batchItemId));
     const targets = items
       .map((item, index) => ({ id: item.id, setNo: Math.floor(index / PRINT_SET_SIZE) + 1 }))
@@ -181,21 +215,27 @@ export async function startPrintRun(
     }
 
     const now = new Date();
+    const runId = randomUUID();
+    await tx.insert(printBatchRuns).values({ batchId, runId, startedAt: now });
     for (let start = 0; start < targets.length; start += 500) {
       await tx
         .insert(printItemProgress)
-        .values(targets.slice(start, start + 500).map((item) => ({ batchItemId: item.id, batchId, state: "printing", updatedAt: now })))
-        .onDuplicateKeyUpdate({ set: { state: "printing", updatedAt: now } });
+        .values(targets.slice(start, start + 500).map((item) => ({ batchItemId: item.id, batchId, runId, state: "printing", updatedAt: now })))
+        .onDuplicateKeyUpdate({ set: { batchId, runId, state: "printing", updatedAt: now } });
     }
-    return { ok: true as const, started: targets.length };
+    return { ok: true as const, started: targets.length, runId };
   });
 }
 
 export async function finishPrintRun(
   batchId: number,
+  runId: string,
   outcome: "complete" | "cancel",
   failedSets: number[] = [],
 ): Promise<{ ok: true; changed: number } | Failure> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(runId)) {
+    return { ok: false, status: 409, error: "This print run is stale or no longer active. Refresh the page before continuing." };
+  }
   await ensureTable();
   return db.transaction(async (tx) => {
     const [batch] = await tx.select().from(printBatches).where(eq(printBatches.id, batchId)).for("update").limit(1);
@@ -203,7 +243,23 @@ export async function finishPrintRun(
     if (batch.printedAt) {
       return { ok: false as const, status: 409, error: "This batch has already been confirmed as printed." };
     }
-    const where = and(eq(printItemProgress.batchId, batchId), eq(printItemProgress.state, "printing"));
+    const [activeRun] = await tx.select().from(printBatchRuns).where(eq(printBatchRuns.batchId, batchId)).limit(1);
+    if (
+      !activeRun ||
+      activeRun.runId !== runId ||
+      activeRun.startedAt <= cutoff()
+    ) {
+      return {
+        ok: false as const,
+        status: 409,
+        error: "This print run is stale or no longer active. Refresh the page before continuing.",
+      };
+    }
+    const where = and(
+      eq(printItemProgress.batchId, batchId),
+      eq(printItemProgress.runId, runId),
+      eq(printItemProgress.state, "printing"),
+    );
     const waiting = await tx.select({ id: printItemProgress.batchItemId }).from(printItemProgress).where(where);
     if (waiting.length === 0) {
       return { ok: false as const, status: 409, error: "No print run is waiting for confirmation." };
@@ -226,10 +282,15 @@ export async function finishPrintRun(
       if (failedIds.length > 0) {
         await tx.delete(printItemProgress).where(and(where, inArray(printItemProgress.batchItemId, failedIds)));
       }
-      await tx.update(printItemProgress).set({ state: "printed", updatedAt: new Date() }).where(where);
+      await tx
+        .update(printItemProgress)
+        .set({ state: "printed", runId: null, updatedAt: new Date() })
+        .where(where);
+      await tx.delete(printBatchRuns).where(eq(printBatchRuns.batchId, batchId));
       return { ok: true as const, changed: waiting.length - failedIds.length };
     }
     await tx.delete(printItemProgress).where(where);
+    await tx.delete(printBatchRuns).where(eq(printBatchRuns.batchId, batchId));
     return { ok: true as const, changed: waiting.length };
   });
 }
@@ -243,8 +304,8 @@ export async function reprintSets(batchId: number, sets: number[]): Promise<{ ok
     if (batch.printedAt) {
       return { ok: false as const, status: 409, error: "This batch has already been confirmed as printed." };
     }
-    const progress = await tx.select().from(printItemProgress).where(eq(printItemProgress.batchId, batchId));
-    if (progress.some((row) => row.state === "printing")) {
+    const [activeRun] = await tx.select().from(printBatchRuns).where(eq(printBatchRuns.batchId, batchId)).limit(1);
+    if (activeRun && activeRun.startedAt > cutoff()) {
       return { ok: false as const, status: 409, error: "Confirm or cancel the print run that is waiting first." };
     }
     const items = await tx
@@ -255,6 +316,10 @@ export async function reprintSets(batchId: number, sets: number[]): Promise<{ ok
     const wanted = new Set(sets);
     const ids = items.filter((_, index) => wanted.has(Math.floor(index / PRINT_SET_SIZE) + 1)).map((item) => item.id);
     if (ids.length === 0) return { ok: false as const, status: 409, error: "Those sets do not exist in this batch." };
+    if (activeRun) await tx.delete(printBatchRuns).where(eq(printBatchRuns.batchId, batchId));
+    await tx
+      .delete(printItemProgress)
+      .where(and(eq(printItemProgress.batchId, batchId), eq(printItemProgress.state, "printing")));
     await tx.delete(printItemProgress).where(and(eq(printItemProgress.batchId, batchId), inArray(printItemProgress.batchItemId, ids)));
     return { ok: true as const, changed: ids.length };
   });

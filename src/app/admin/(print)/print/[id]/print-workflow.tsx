@@ -131,6 +131,7 @@ export default function PrintWorkflow({
     return 1;
   });
   const inFlight = useRef(false);
+  const runIdRef = useRef<string | null>(initial?.activeRunId ?? null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 500);
@@ -146,7 +147,12 @@ export default function PrintWorkflow({
     };
   }, []);
 
-  async function call(action: "start" | "complete" | "cancel" | "reprint", extra: Record<string, unknown> = {}, retries = 0) {
+  async function call(
+    action: "start" | "complete" | "cancel" | "reprint",
+    extra: Record<string, unknown> = {},
+    retries = 0,
+    submittedRunId?: string,
+  ) {
     for (let attempt = 0; ; attempt += 1) {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 20000);
@@ -154,17 +160,33 @@ export default function PrintWorkflow({
         const response = await fetch("/api/admin/print-progress", {
           method: "POST",
           headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
-          body: JSON.stringify({ batchId, action, ...extra }),
+          body: JSON.stringify({ batchId, action, ...extra, ...(submittedRunId ? { runId: submittedRunId } : {}) }),
           signal: controller.signal,
         });
-        const data = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; detail?: PrintDetail } | null;
+        const data = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          runId?: string;
+          detail?: PrintDetail;
+        } | null;
         if (!response.ok || !data?.ok || !data.detail) {
-          // The first attempt may have been saved even though its reply was lost; trust the saved state.
-          if (attempt > 0 && response.status === 409 && (action === "complete" || action === "cancel")) {
+          if (response.status === 409 && (action === "complete" || action === "cancel")) {
             await reload();
-            return null;
+            throw Object.assign(
+              new Error(`${data?.error || "This print run is no longer active."} Refresh the page before continuing.`),
+              { fatal: true, conflict: true },
+            );
           }
           throw Object.assign(new Error(data?.error || "Could not update print progress. Refresh and try again."), { fatal: true });
+        }
+        if (action === "start") {
+          const startedRunId = data.runId ?? data.detail.activeRunId;
+          if (!startedRunId) {
+            throw Object.assign(new Error("The server did not return the saved print run. Refresh the page before continuing."), { fatal: true });
+          }
+          runIdRef.current = startedRunId;
+        } else if (action === "complete" || action === "cancel") {
+          runIdRef.current = null;
         }
         setDetail(data.detail);
         notifyPrintChanged();
@@ -253,18 +275,25 @@ export default function PrintWorkflow({
 
   async function review(action: "complete" | "cancel", failed: number[] = []) {
     if (inFlight.current) return;
+    const submittedRunId = runIdRef.current;
+    if (!submittedRunId) {
+      setError("This print run is no longer active in this page. Refresh the page before continuing.");
+      void reload();
+      return;
+    }
     inFlight.current = true;
     setBusy("review");
     setError("");
     try {
-      await call(action, action === "complete" ? { failedSets: failed } : {}, 3);
+      await call(action, action === "complete" ? { failedSets: failed } : {}, 3, submittedRunId);
       setProblemSets(new Set());
     } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? `${caught.message} Your print progress is saved; press the button again.`
-          : "Could not save your answer. Your print progress is saved; try again.",
-      );
+      const conflict = (caught as { conflict?: boolean })?.conflict;
+      setError(caught instanceof Error
+        ? conflict
+          ? caught.message
+          : `${caught.message} Your print progress is saved; press the button again.`
+        : "Could not save your answer. Your print progress is saved; try again.");
       void reload();
     } finally {
       inFlight.current = false;

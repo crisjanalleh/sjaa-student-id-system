@@ -28,6 +28,7 @@ export type PrintItemRow = {
 export type PrintDetail = PrintSummary & {
   setSize: number;
   printedAt: string | null;
+  activeRunId: string | null;
   items: PrintItemRow[];
 };
 

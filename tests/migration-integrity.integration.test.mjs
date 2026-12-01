@@ -444,6 +444,13 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
   await t.test("print progress migration preserves orphan rows and installs cascading FK", async () => {
     await withConnection(legacyTarget, async (connection) => {
       await connection.query(
+        "CREATE TABLE print_batches (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB",
+      );
+      await connection.query("INSERT INTO print_batches (id) VALUES (1)");
+      await connection.query(
+        "ALTER TABLE print_batch_items ADD COLUMN batch_id INT NOT NULL DEFAULT 1",
+      );
+      await connection.query(
         `CREATE TABLE print_item_progress (
            batch_item_id INT NOT NULL PRIMARY KEY,
            batch_id INT NOT NULL,
@@ -487,6 +494,67 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
         "SELECT batch_item_id FROM print_item_progress WHERE batch_item_id = 501",
       );
       assert.deepEqual(progress, []);
+    });
+  });
+
+  await t.test("print-run identity migration preserves printed rows and invalidates legacy runs idempotently", async () => {
+    await withConnection(legacyTarget, async (connection) => {
+      await connection.query(
+        "INSERT INTO print_batch_items (id, batch_id) VALUES (601, 1), (602, 1)",
+      );
+      await connection.query(
+        `INSERT INTO print_item_progress (batch_item_id, batch_id, state, updated_at)
+         VALUES (601, 1, 'printed', NOW(3)), (602, 1, 'printing', NOW(3))`,
+      );
+    });
+
+    const migrationFiles = [
+      "migrate-print-progress-foreign-key.ts",
+      "migrate-print-run-identity.ts",
+    ];
+    assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+
+    let printedTimestamp;
+    await withConnection(legacyTarget, async (connection) => {
+      const [progress] = await connection.query(
+        `SELECT batch_item_id, state, run_id,
+                DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f') AS updated_at,
+                updated_at <= DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 12 HOUR) AS is_stale
+         FROM print_item_progress
+         WHERE batch_item_id IN (601, 602)
+         ORDER BY batch_item_id`,
+      );
+      assert.equal(progress[0].state, "printed");
+      assert.equal(progress[0].run_id, null);
+      printedTimestamp = progress[0].updated_at;
+      assert.equal(progress[1].state, "printing");
+      assert.equal(progress[1].run_id, null);
+      assert.equal(Number(progress[1].is_stale), 1);
+      await connection.execute(
+        `INSERT INTO print_batch_runs (batch_id, run_id, started_at)
+         VALUES (1, '123e4567-e89b-42d3-a456-426614174000', NOW(3))`,
+      );
+      await connection.execute(
+        `UPDATE print_item_progress
+         SET run_id = '123e4567-e89b-42d3-a456-426614174000', updated_at = NOW(3)
+         WHERE batch_item_id = 602`,
+      );
+    });
+
+    assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+    await withConnection(legacyTarget, async (connection) => {
+      const [progress] = await connection.query(
+        `SELECT batch_item_id, state, run_id,
+                DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f') AS updated_at
+         FROM print_item_progress
+         WHERE batch_item_id IN (601, 602)
+         ORDER BY batch_item_id`,
+      );
+      assert.equal(progress[0].state, "printed");
+      assert.equal(progress[0].run_id, null);
+      assert.equal(progress[0].updated_at, printedTimestamp);
+      assert.equal(progress[1].state, "printing");
+      assert.equal(progress[1].run_id, "123e4567-e89b-42d3-a456-426614174000");
     });
   });
 });

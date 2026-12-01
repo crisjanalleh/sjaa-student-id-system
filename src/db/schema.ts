@@ -375,17 +375,36 @@ export const printBatchItems = mysqlTable(
   ],
 );
 
+export const printBatchRuns = mysqlTable(
+  "print_batch_runs",
+  {
+    batchId: int("batch_id").primaryKey(),
+    runId: varchar("run_id", { length: 36 }).notNull(),
+    startedAt: datetime("started_at", { mode: "date", fsp: 3 }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("print_batch_runs_run_uq").on(t.runId),
+    foreignKey({
+      name: "print_batch_runs_batch_fk",
+      columns: [t.batchId],
+      foreignColumns: [printBatches.id],
+    }).onDelete("cascade"),
+  ],
+);
+
 // Per-card print progress. Created at runtime (see lib/print-progress.ts).
 export const printItemProgress = mysqlTable(
   "print_item_progress",
   {
     batchItemId: int("batch_item_id").primaryKey(),
     batchId: int("batch_id").notNull(),
+    runId: varchar("run_id", { length: 36 }),
     state: varchar("state", { length: 12 }).notNull(),
     updatedAt: datetime("updated_at", { mode: "date", fsp: 3 }).notNull(),
   },
   (t) => [
     index("print_item_progress_batch_state_idx").on(t.batchId, t.state),
+    index("print_item_progress_run_idx").on(t.batchId, t.runId, t.state),
     foreignKey({
       name: "print_item_progress_item_fk",
       columns: [t.batchItemId],

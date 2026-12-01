@@ -70,6 +70,8 @@ test("registered migrations obey dependencies and stable ordering", () => {
     "migrate-validation-card-snapshots.ts",
     "migrate-semester-validation-and-corrections.ts",
     "migrate-portrait-template.ts",
+    "migrate-print-progress-foreign-key.ts",
+    "migrate-print-run-identity.ts",
     "migrate-notification-acknowledgement.ts",
     "migrate-admin-profile-sharing.ts",
   ];
@@ -79,6 +81,10 @@ test("registered migrations obey dependencies and stable ordering", () => {
   assert.ok(
     order.indexOf("migrate-semester-validation-and-corrections.ts") <
       order.indexOf("migrate-validation-card-snapshots.ts"),
+  );
+  assert.ok(
+    order.indexOf("migrate-print-progress-foreign-key.ts") <
+      order.indexOf("migrate-print-run-identity.ts"),
   );
   assert.ok(
     order.indexOf("migrate-semester-validation-and-corrections.ts") <

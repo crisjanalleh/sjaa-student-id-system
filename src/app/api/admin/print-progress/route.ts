@@ -52,6 +52,7 @@ async function handlePost(req: Request) {
   const batchId = typeof body?.batchId === "number" ? body.batchId : NaN;
   if (!body || !Number.isInteger(batchId) || batchId <= 0) return json(400, { ok: false, error: "Invalid print batch." });
 
+  let runId: string | undefined;
   if (body.action === "start") {
     const scope = body.scope === "all" ? "all" : body.scope;
     if (scope !== "all" && !(typeof scope === "number" && Number.isInteger(scope) && scope > 0)) {
@@ -59,11 +60,13 @@ async function handlePost(req: Request) {
     }
     const result = await startPrintRun(batchId, scope);
     if (!result.ok) return json(result.status, { ok: false, error: result.error });
+    runId = result.runId;
   } else if (body.action === "complete" || body.action === "cancel") {
+    const submittedRunId = typeof body.runId === "string" ? body.runId : "";
     const failedSets = Array.isArray(body.failedSets)
       ? body.failedSets.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0).slice(0, 500)
       : [];
-    const result = await finishPrintRun(batchId, body.action, failedSets);
+    const result = await finishPrintRun(batchId, submittedRunId, body.action, failedSets);
     if (!result.ok) return json(result.status, { ok: false, error: result.error });
   } else if (body.action === "reprint") {
     const sets = Array.isArray(body.sets)
@@ -77,5 +80,5 @@ async function handlePost(req: Request) {
   }
 
   const detail = await getPrintDetail(batchId);
-  return json(200, { ok: true, detail });
+  return json(200, { ok: true, ...(runId ? { runId } : {}), detail });
 }
