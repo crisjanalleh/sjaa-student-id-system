@@ -10,7 +10,7 @@ import { idCardDataFromApplication } from "@/lib/id-card-data";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 import { validationGridFor, type ValidationGridRow } from "@/lib/id-validation-grid";
 import { isValidIssuanceAcademicProfile, type IssuanceAcademicProfile } from "@/lib/issuance-profile";
-import { classifyBatchConflict } from "@/lib/preview-revision";
+import { classifyBatchConflict } from "@/lib/batch-conflict";
 import {
   acknowledgeCurrentRevision,
   areSelectedStudentsReviewed,

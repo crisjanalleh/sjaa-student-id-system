@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  classifyBatchConflict,
   computePreviewRevision,
   deriveEffectiveProfile,
   parseStrictTemplateVersion,
-  type BatchConflictClassification,
   type PreviewRevisionInput,
   validateEffectiveProfile,
 } from "../src/lib/preview-revision";
+import {
+  classifyBatchConflict,
+  type BatchConflictClassification,
+} from "../src/lib/batch-conflict";
 import type { AdminTemplateConfig, CardValidationSnapshot } from "@/db/schema";
 import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
 

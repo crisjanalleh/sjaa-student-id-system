@@ -10,7 +10,7 @@
     "db:repair:invalid-student-records": "tsx scripts/repair-invalid-student-records.ts",
     "share": "node scripts/share.mjs",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "test:validation": "tsx --test tests/semester-validation.test.ts",
     "test:migrations": "tsx --test tests/migrate-all.test.ts",
     "test:repair-student-records": "tsx --test tests/student-record-repair.test.ts",

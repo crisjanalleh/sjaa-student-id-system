@@ -12,7 +12,7 @@ import {
   studentTermValidations,
 } from "@/db/schema";
 import { db, pool } from "@/db";
-import { createBatch } from "@/app/api/admin/batches/route";
+import { createBatch } from "@/lib/batch-creation";
 import { computePreviewRevision } from "@/lib/preview-revision";
 import { normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
 import type { IssuanceAcademicProfile } from "@/lib/issuance-profile";
