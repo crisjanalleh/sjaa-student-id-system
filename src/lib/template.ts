@@ -29,6 +29,7 @@ export async function getTemplateConfig(executor: Executor = db): Promise<Templa
     .select()
     .from(idTemplateConfig)
     .orderBy(asc(idTemplateConfig.id))
+    .for("update")
     .limit(1);
   if (!created[0]) {
     throw new Error("Template configuration initialization completed without a canonical row.");

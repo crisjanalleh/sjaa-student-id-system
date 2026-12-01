@@ -42,6 +42,78 @@ test("concurrent template reads initialize exactly one canonical row", async () 
   assert.equal(rows[0].id, configs[0].id);
 });
 
+test("getTemplateConfig uses a current read after stale transaction snapshots", async () => {
+  const transactionCount = 8;
+  await db.delete(idTemplateConfig);
+
+  const initialReadCounts: number[] = [];
+  let readyCount = 0;
+  let signalReady!: () => void;
+  let releaseTransactions!: () => void;
+  const allReady = new Promise<void>((resolve) => {
+    signalReady = resolve;
+  });
+  const continueTransactions = new Promise<void>((resolve) => {
+    releaseTransactions = resolve;
+  });
+
+  const transactions = Array.from({ length: transactionCount }, () =>
+    db.transaction(async (tx) => {
+      try {
+        const initialRows = await tx.select().from(idTemplateConfig).limit(1);
+        initialReadCounts.push(initialRows.length);
+      } finally {
+        readyCount += 1;
+        if (readyCount === transactionCount) signalReady();
+      }
+      await continueTransactions;
+      return getTemplateConfig(tx);
+    }),
+  );
+
+  let canonicalId: number | undefined;
+  await allReady;
+  try {
+    assert.deepEqual(initialReadCounts, Array(transactionCount).fill(0));
+    const [isolationRows] = await pool.query("SELECT @@tx_isolation AS isolation");
+    assert.equal(
+      (isolationRows as Array<{ isolation: string }>)[0]?.isolation,
+      "REPEATABLE-READ",
+    );
+
+    const canonical = await getTemplateConfig();
+    canonicalId = canonical.id;
+    await db
+      .update(idTemplateConfig)
+      .set({
+        version: 12,
+        schoolYear: "2033-2034",
+        signatoryName: "Preserved Name",
+        signatoryTitle: "Preserved Title",
+      })
+      .where(eq(idTemplateConfig.id, canonical.id));
+  } finally {
+    releaseTransactions();
+  }
+
+  const configs = await Promise.all(transactions);
+  assert.equal(new Set(configs.map((config) => config.id)).size, 1);
+  assert.equal(configs.length, transactionCount);
+  assert.ok(configs.every(
+    (config) => config.version === 12 &&
+      config.schoolYear === "2033-2034" &&
+      config.signatoryName === "Preserved Name" &&
+      config.signatoryTitle === "Preserved Title",
+  ));
+  const rows = await db.select().from(idTemplateConfig);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, canonicalId);
+  assert.deepEqual(
+    [rows[0].version, rows[0].schoolYear, rows[0].signatoryName, rows[0].signatoryTitle],
+    [12, "2033-2034", "Preserved Name", "Preserved Title"],
+  );
+});
+
 test("concurrent locked reads preserve settings and normal version increments", async () => {
   const [canonical] = await db.select().from(idTemplateConfig).limit(1);
   await db
