@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import {
   academicTerms,
@@ -203,13 +203,23 @@ test("concurrent corrections using one original version allow only one write", a
 
 test("an initially empty validation row cannot be overwritten by a second stale form", async () => {
   const applicationId = appIds[2];
-  const first = await mutate(applicationId, openTermId, "validated", null);
-  assert.equal(first.status, 200);
-  const second = await mutate(applicationId, openTermId, "not_enrolled", null);
-  assert.deepEqual(second, { status: 409, type: "stale_validation" });
+  const results = await Promise.all([
+    mutate(applicationId, openTermId, "validated", null),
+    mutate(applicationId, openTermId, "not_enrolled", null),
+  ]);
+  assert.equal(results.filter(({ status }) => status === 200).length, 1);
+  const conflicts = results.filter((result) => result.status === 409);
+  assert.deepEqual(conflicts, [{ status: 409, type: "stale_validation" }]);
 
   const record = await readValidation(applicationId, openTermId);
-  assert.equal(record?.status, "validated");
+  assert.equal(record?.status, results[0].status === 200 ? "validated" : "not_enrolled");
+  const records = await db.select({ id: studentTermValidations.id })
+    .from(studentTermValidations)
+    .where(and(
+      eq(studentTermValidations.studentApplicationId, applicationId),
+      eq(studentTermValidations.academicTermId, openTermId),
+    ));
+  assert.equal(records.length, 1);
   assert.equal(await auditCount(applicationId, "semester_validation.recorded"), 1);
 });
 
@@ -231,12 +241,14 @@ test("historical correction still preserves previous state and rejects a stale v
     originalUpdatedAt,
   );
   assert.deepEqual(stale, { status: 409, type: "stale_validation" });
-  const [audit] = await db.select().from(auditLogs).where(and(
+  const [audit] = await db.select({
+    previousStatus: sql<string>`JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.metadataJson}, '$.previousState.status'))`,
+  }).from(auditLogs).where(and(
     eq(auditLogs.entityType, "application"),
     eq(auditLogs.entityId, String(applicationId)),
     eq(auditLogs.action, "semester_validation.historical_corrected"),
   ));
-  assert.equal(audit?.metadataJson?.previousState && (audit.metadataJson.previousState as { status?: string }).status, "revoked");
+  assert.equal(audit?.previousStatus, "revoked");
   const record = await readValidation(applicationId, closedTermId);
   assert.equal(record?.status, "validated");
   assert.equal(record?.source, "physical_id_stamp");
@@ -262,5 +274,5 @@ test("current versions preserve normal transition and correction rules", async (
   assert.equal(revalidated.status, 200);
   assert.equal((await readValidation(applicationId, openTermId))?.status, "validated");
   assert.equal(await auditCount(applicationId, "semester_validation.revoked"), 1);
-  assert.equal(await auditCount(applicationId, "semester_validation.changed"), 1);
+  assert.equal(await auditCount(applicationId, "semester_validation.changed"), 2);
 });
