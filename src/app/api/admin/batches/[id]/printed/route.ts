@@ -1,7 +1,11 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { NextResponse, after } from "next/server";
 import { db } from "@/db";
-import { applicationListColumns } from "@/db/columns";import { allCardsPrinted } from "@/lib/print-progress";
+import { applicationListColumns } from "@/db/columns";
+import {
+  allCardsPrinted,
+  ensurePrintProgressTables,
+} from "@/lib/print-progress";
 import {
   printBatchItems,
   printBatches,
@@ -55,6 +59,7 @@ export async function POST(
     });
   }
 
+  await ensurePrintProgressTables();
   const result = await db.transaction(async (tx) => {
     const batches = await tx
       .select()
@@ -80,7 +85,7 @@ export async function POST(
     if (items.some(({ app }) => app.deletedAt || app.status !== "approved")) {
       return { status: 409 as const, reason: "changed" as const };
     }
-    if (!(await allCardsPrinted(batchId, items.length))) {
+    if (!(await allCardsPrinted(batchId, items.length, tx))) {
       return { status: 409 as const, reason: "unprinted" as const };
     }
 

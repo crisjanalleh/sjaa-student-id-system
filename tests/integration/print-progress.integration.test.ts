@@ -11,7 +11,13 @@ import {
   printItemProgress,
   studentApplications,
 } from "@/db/schema";
-import { finishPrintRun, getPrintDetail, startPrintRun } from "@/lib/print-progress";
+import {
+  allCardsPrinted,
+  ensurePrintProgressTables,
+  finishPrintRun,
+  getPrintDetail,
+  startPrintRun,
+} from "@/lib/print-progress";
 
 const testUrl = process.env.TEST_DATABASE_URL;
 if (!testUrl) {
@@ -283,4 +289,33 @@ test("stale partial runs preserve printed cards and do not confirm failed or uns
   assert.equal(detail?.activeRunId, null);
   assert.equal(detail?.items.filter((item) => item.state === "printed").length, 9);
   assert.equal(detail?.items.filter((item) => item.state === "queued").length, 10);
+});
+
+test("allCardsPrinted reads transaction-visible progress through its supplied executor", async () => {
+  const batch = await createBatch("TX-COUNT", 2);
+  await ensurePrintProgressTables();
+
+  await db.transaction(async (tx) => {
+    assert.equal(await allCardsPrinted(batch.id, batch.itemIds.length, tx), false);
+    await tx.insert(printItemProgress).values({
+      batchItemId: batch.itemIds[0],
+      batchId: batch.id,
+      runId: null,
+      state: "printed",
+      updatedAt: new Date(),
+    });
+    assert.equal(await allCardsPrinted(batch.id, batch.itemIds.length, tx), false);
+    await tx.insert(printItemProgress).values({
+      batchItemId: batch.itemIds[1],
+      batchId: batch.id,
+      runId: null,
+      state: "printed",
+      updatedAt: new Date(),
+    });
+
+    assert.equal(await allCardsPrinted(batch.id, batch.itemIds.length, tx), true);
+    assert.equal(await allCardsPrinted(batch.id, batch.itemIds.length, db), false);
+  });
+
+  assert.equal(await allCardsPrinted(batch.id, batch.itemIds.length, db), true);
 });

@@ -50,6 +50,10 @@ function ensureTable() {
   return tableReady;
 }
 
+export async function ensurePrintProgressTables() {
+  await ensureTable();
+}
+
 function cutoff() {
   return new Date(Date.now() - STALE_MS);
 }
@@ -325,10 +329,15 @@ export async function reprintSets(batchId: number, sets: number[]): Promise<{ ok
   });
 }
 
+type PrintProgressExecutor = Pick<typeof db, "select">;
+
 /** True only when every card in the batch has been confirmed printed set by set. */
-export async function allCardsPrinted(batchId: number, cardCount: number): Promise<boolean> {
-  await ensureTable();
-  const [row] = await db
+export async function allCardsPrinted(
+  batchId: number,
+  cardCount: number,
+  executor: PrintProgressExecutor,
+): Promise<boolean> {
+  const [row] = await executor
     .select({ n: sql<number>`count(*)` })
     .from(printItemProgress)
     .where(and(eq(printItemProgress.batchId, batchId), eq(printItemProgress.state, "printed")));
