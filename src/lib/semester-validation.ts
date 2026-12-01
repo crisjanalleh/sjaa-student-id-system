@@ -21,6 +21,21 @@ export function canCorrectHistoricalValidation(
     (validationStatus === "not_enrolled" || validationStatus === "exempt" || validationStatus === "revoked");
 }
 
+export function isCanonicalValidationVersion(value: unknown): value is string {
+  return typeof value === "string" &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value;
+}
+
+export function validationVersionMatches(
+  currentUpdatedAt: Date | null,
+  expectedUpdatedAt: string | null,
+): boolean {
+  return currentUpdatedAt === null
+    ? expectedUpdatedAt === null
+    : expectedUpdatedAt !== null && currentUpdatedAt.toISOString() === expectedUpdatedAt;
+}
+
 export function validationMutationTarget(
   action: ValidationAction,
   current: TermValidationStatus | null,

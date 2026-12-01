@@ -16,13 +16,17 @@ import {
   studentApplications,
   studentTermValidations,
 } from "@/db/schema";
-import { audit } from "@/lib/audit";
 import { csrfOk, requireAdminApi } from "@/lib/auth";
 import { isDuplicateEntry } from "@/lib/db-errors";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 import { cleanText } from "@/lib/validate";
 import { clientIp, readJsonObjectBounded, RequestBodyTooLargeError } from "@/lib/request";
-import { canCorrectHistoricalValidation, isEligibleForTermValidation, validationMutationTarget, type ValidationAction, type TermValidationStatus } from "@/lib/semester-validation";
+import { isCanonicalValidationVersion } from "@/lib/semester-validation";
+import {
+  mutateSemesterValidation,
+  type ValidationMutationAction,
+  type ValidationMutationResult,
+} from "@/lib/semester-validation-mutation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -206,6 +210,19 @@ async function updateValidation(req: Request) {
   if (typeof action !== "string" || !(VALIDATION_ACTIONS as readonly string[]).includes(action)) {
     return json(422, { ok: false, error: "Select a valid validation action." });
   }
+  let expectedVersion: string | null;
+  if (expectedUpdatedAt === null) {
+    expectedVersion = null;
+  } else if (isCanonicalValidationVersion(expectedUpdatedAt)) {
+    expectedVersion = expectedUpdatedAt;
+  } else {
+    return json(422, {
+      ok: false,
+      error: isHistoricalCorrection
+        ? "The validation record changed. Refresh the register before correcting it."
+        : "The validation record changed. Refresh the register before saving.",
+    });
+  }
   if (
     physicalValidatedOn !== null &&
     (typeof physicalValidatedOn !== "string" ||
@@ -234,191 +251,55 @@ async function updateValidation(req: Request) {
   }
   if (
     isHistoricalCorrection &&
-    (typeof expectedUpdatedAt !== "string" ||
-      !Number.isFinite(Date.parse(expectedUpdatedAt)) ||
-      new Date(expectedUpdatedAt).toISOString() !== expectedUpdatedAt)
+    expectedVersion === null
   ) {
     return json(422, { ok: false, error: "The validation record changed. Refresh the register before correcting it." });
   }
 
   try {
-    const result = await db.transaction(async (tx) => {
-      const [term] = await tx.select().from(academicTerms)
-        .where(eq(academicTerms.id, termId)).for("update").limit(1);
-      if (!term) return { status: 404 as const };
-      if (!isHistorical && term.status !== "open") {
-        return { status: 409 as const, type: "term" as const, termStatus: term.status };
-      }
-      if (isHistoricalCorrection && term.status !== "closed") {
-        return { status: 409 as const, type: "correction_term" as const };
-      }
-
-      const [app] = await tx.select().from(studentApplications)
-        .where(eq(studentApplications.id, applicationId))
-        .for("update")
-        .limit(1);
-      if (!app || !isEligibleForTermValidation(app.status, app.deletedAt)) {
-        return { status: 409 as const, type: "student" as const };
-      }
-
-      const [current] = await tx.select().from(studentTermValidations)
-        .where(and(
-          eq(studentTermValidations.studentApplicationId, applicationId),
-          eq(studentTermValidations.academicTermId, termId),
-        ))
-        .for("update")
-        .limit(1);
-
-      const previousStatus = current?.status ?? null;
-      if (isHistoricalEntry && current) return { status: 409 as const, type: "existing_validation" as const };
-      if (isHistoricalCorrection && !current) return { status: 409 as const, type: "missing_validation" as const };
-      if (
-        isHistoricalCorrection &&
-        current &&
-        current.updatedAt.toISOString() !== expectedUpdatedAt
-      ) {
-        return { status: 409 as const, type: "stale_validation" as const };
-      }
-      if (isHistoricalCorrection && !canCorrectHistoricalValidation(term.status, current?.status ?? null)) {
-        return { status: 409 as const, type: "correction_status" as const };
-      }
-      const mutation = isHistorical
-        ? null
-        : validationMutationTarget(
-            action as ValidationAction,
-            (current?.status ?? null) as TermValidationStatus | null,
-          );
-      if (mutation && !mutation.ok) return { status: 409 as const, type: mutation.reason };
-      const nextStatus = isHistorical ? "validated" : mutation!.nextStatus;
-      const now = new Date();
-      const validatedAt = nextStatus === "validated"
-        ? (action === "correct" ? current?.validatedAt ?? null : now)
-        : null;
-      const validatedByAdminId = nextStatus === "validated"
-        ? (action === "correct" ? current?.validatedByAdminId ?? null : ctx.admin.id)
-        : null;
-      const source = isHistorical
-        ? "physical_id_stamp"
-        : action === "correct" || (current && nextStatus !== "validated")
-          ? current?.source ?? "digital"
-          : "digital";
-      const nextPhysicalValidatedOn = isHistorical
-        ? physicalValidatedOn as string | null
-        : action === "correct" || (current && nextStatus !== "validated")
-          ? current?.physicalValidatedOn ?? null
-          : null;
-      const nextReason = isHistorical || (action === "correct" && current?.source === "physical_id_stamp")
-        ? reason
-        : nextStatus === "validated"
-          ? null
-          : reason;
-      const values = {
-        status: nextStatus as "validated" | "not_enrolled" | "exempt" | "revoked",
-        gradeLevelAtValidation: gradeLevel,
-        trackStrandAtValidation: trackStrand || null,
-        validatedAt,
-        validatedByAdminId,
-        reason: nextReason,
-        source,
-        physicalValidatedOn: nextPhysicalValidatedOn,
-        updatedAt: now,
-      };
-
-      if (current) {
-        await tx.update(studentTermValidations).set(values)
-          .where(eq(studentTermValidations.id, current.id));
-      } else {
-        await tx.insert(studentTermValidations).values({
-          studentApplicationId: applicationId,
-          academicTermId: termId,
-          ...values,
-        });
-      }
-
-      const auditAction = isHistoricalCorrection
-        ? "semester_validation.historical_corrected"
-        : isHistoricalEntry
-          ? "semester_validation.historical_backfilled"
-        : action === "revoked"
-          ? "semester_validation.revoked"
-          : current || action === "correct"
-            ? "semester_validation.changed"
-            : "semester_validation.recorded";
-      await audit({
-        adminId: ctx.admin.id,
-        action: auditAction,
-        entityType: "application",
-        entityId: applicationId,
-        metadata: {
-          code: app.applicationCode,
-          termId,
-          schoolYear: term.schoolYear,
-          semester: term.semester,
-          previousStatus: previousStatus ?? "not_yet_validated",
-          newStatus: nextStatus,
-          previousState: current
-            ? {
-                status: current.status,
-                gradeLevel: current.gradeLevelAtValidation,
-                trackStrand: current.trackStrandAtValidation,
-                source: current.source,
-                physicalValidatedOn: current.physicalValidatedOn,
-                reason: current.reason,
-                validatedAt: current.validatedAt?.toISOString() ?? null,
-                validatedByAdminId: current.validatedByAdminId,
-                createdAt: current.createdAt.toISOString(),
-                updatedAt: current.updatedAt.toISOString(),
-              }
-            : null,
-          newState: {
-            status: nextStatus,
-            gradeLevel,
-            trackStrand: trackStrand || null,
-            source,
-            physicalValidatedOn: nextPhysicalValidatedOn,
-            validatedAt: validatedAt?.toISOString() ?? null,
-            validatedByAdminId,
-            reason: nextReason,
-            updatedAt: now.toISOString(),
-          },
-          gradeLevel,
-          trackStrand: trackStrand || null,
-          reason: reason || null,
-          source,
-          physicalValidatedOn: nextPhysicalValidatedOn,
-          physicalStampVerified: isHistorical,
-        },
-        ip: clientIp(req),
-      }, tx);
-      return { status: 200 as const };
+    const result = await mutateSemesterValidation({
+      applicationId,
+      termId,
+      action: action as ValidationMutationAction,
+      gradeLevel,
+      trackStrand,
+      reason,
+      physicalValidatedOn: physicalValidatedOn as string | null,
+      expectedUpdatedAt: expectedVersion,
+      adminId: ctx.admin.id,
+      ip: clientIp(req),
     });
 
-    if (result.status === 404) return json(404, { ok: false, error: "Academic term not found." });
-    if (result.status === 409) {
-      const message = result.type === "term"
-        ? `This term is ${result.termStatus}; only Open terms accept changes.`
-        : result.type === "student"
-          ? "This student is not eligible for validation or is no longer active."
-          : result.type === "missing_validation"
-            ? "There is no validation record to correct."
-            : result.type === "not_validated"
-              ? "Only a currently validated student can be revoked."
-              : result.type === "existing_validation"
-                ? "A validation record already exists. Use the dedicated historical correction action; historical entry never overwrites an existing record."
-                : result.type === "correction_term"
-                  ? "Historical correction is available only for closed terms. Use the ordinary update action while the term is open."
-                  : result.type === "stale_validation"
-                    ? "This record changed after you opened the correction form. Refresh the register and review the current state."
-                    : result.type === "correction_status"
-                      ? "Historical correction is limited to not enrolled, exempt, or revoked records."
-                      : "This student is already validated for this term.";
-      return json(409, { ok: false, error: message });
-    }
-    return json(200, { ok: true });
+    return validationMutationResponse(result);
   } catch (err) {
     if (isDuplicateEntry(err)) {
       return json(409, { ok: false, error: "A validation already exists for this student and term. Refresh the register and try again." });
     }
     throw err;
   }
+}
+
+function validationMutationResponse(result: ValidationMutationResult) {
+  if (result.status === 404) return json(404, { ok: false, error: "Academic term not found." });
+  if (result.status === 409) {
+    const message = result.type === "term"
+      ? `This term is ${result.termStatus}; only Open terms accept changes.`
+      : result.type === "student"
+        ? "This student is not eligible for validation or is no longer active."
+        : result.type === "missing_validation"
+          ? "There is no validation record to correct."
+          : result.type === "not_validated"
+            ? "Only a currently validated student can be revoked."
+            : result.type === "existing_validation"
+              ? "A validation record already exists. Use the dedicated historical correction action; historical entry never overwrites an existing record."
+              : result.type === "correction_term"
+                ? "Historical correction is available only for closed terms. Use the ordinary update action while the term is open."
+                : result.type === "stale_validation"
+                  ? "This validation record changed since the register was loaded. Refresh the register and review the current state before saving."
+                  : result.type === "correction_status"
+                    ? "Historical correction is limited to not enrolled, exempt, or revoked records."
+                    : "This student is already validated for this term.";
+    return json(409, { ok: false, error: message });
+  }
+  return json(200, { ok: true });
 }

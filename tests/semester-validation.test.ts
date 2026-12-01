@@ -3,7 +3,9 @@ import test from "node:test";
 import {
   canCorrectHistoricalValidation,
   canTransitionTermStatus,
+  isCanonicalValidationVersion,
   isEligibleForTermValidation,
+  validationVersionMatches,
   validationMutationTarget,
 } from "../src/lib/semester-validation";
 import { validationGridFor } from "../src/lib/id-validation-grid";
@@ -61,6 +63,18 @@ test("validation actions preserve the explicit current state", () => {
   assert.deepEqual(validationMutationTarget("correct", null), { ok: false, reason: "missing_validation" });
   assert.deepEqual(validationMutationTarget("revoked", "not_enrolled"), { ok: false, reason: "not_validated" });
   assert.deepEqual(validationMutationTarget("validated", "validated"), { ok: false, reason: "already_validated" });
+});
+
+test("validation versions match the exact canonical timestamp or the explicit empty state", () => {
+  const updatedAt = new Date("2026-01-02T03:04:05.006Z");
+  assert.equal(isCanonicalValidationVersion(updatedAt.toISOString()), true);
+  assert.equal(isCanonicalValidationVersion("2026-01-02T03:04:05.006+00:00"), false);
+  assert.equal(isCanonicalValidationVersion("not-a-date"), false);
+  assert.equal(validationVersionMatches(null, null), true);
+  assert.equal(validationVersionMatches(null, updatedAt.toISOString()), false);
+  assert.equal(validationVersionMatches(updatedAt, updatedAt.toISOString()), true);
+  assert.equal(validationVersionMatches(updatedAt, "2026-01-02T03:04:05.005Z"), false);
+  assert.equal(validationVersionMatches(updatedAt, null), false);
 });
 
 function validation(

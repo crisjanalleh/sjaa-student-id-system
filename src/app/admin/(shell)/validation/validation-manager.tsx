@@ -319,7 +319,7 @@ export default function ValidationManager({
           reason: reason.trim(),
           physicalValidatedOn: physicalValidatedOn || null,
           physicalStampVerified,
-          expectedUpdatedAt: historicalCorrection ? activeRow.validationUpdatedAt : undefined,
+          expectedUpdatedAt: activeRow.validationUpdatedAt,
         }),
       });
       const data = await readJsonResponse<{ ok?: boolean; error?: string }>(
