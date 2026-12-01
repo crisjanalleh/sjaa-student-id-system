@@ -68,7 +68,7 @@ async function main() {
         CONSTRAINT student_term_validations_state_check CHECK (
           (status = 'validated' AND validated_at IS NOT NULL AND validated_by_admin_id IS NOT NULL)
           OR (status <> 'validated' AND validated_at IS NULL AND validated_by_admin_id IS NULL
-            AND CHAR_LENGTH(TRIM(reason)) >= 8)
+            AND COALESCE(CHAR_LENGTH(TRIM(reason)), 0) >= 8)
         )
       ) ENGINE=InnoDB
     `);

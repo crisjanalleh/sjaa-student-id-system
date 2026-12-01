@@ -22,7 +22,7 @@ import {
 const STALE_MS = 12 * 60 * 60 * 1000;
 
 let tableReady: Promise<unknown> | null = null;
-// Created on first use so existing databases don't need a schema push.
+// Ensure legacy installations have the same table definition as the Drizzle schema.
 function ensureTable() {
   tableReady ??= db
     .execute(sql`CREATE TABLE IF NOT EXISTS print_item_progress (

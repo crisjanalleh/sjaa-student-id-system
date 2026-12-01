@@ -1,0 +1,402 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { createConnection } from "mysql2/promise";
+import { resolveMigrationOrder, runMigrations } from "../scripts/migrate-all.mjs";
+import { validateTestDatabaseUrl } from "../scripts/validate-test-url.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const baseTarget = validateTestDatabaseUrl(process.env.TEST_DATABASE_URL);
+
+function fixtureTarget(rawUrl, label) {
+  const target = validateTestDatabaseUrl(rawUrl);
+  if (
+    target.host !== baseTarget.host ||
+    target.username !== baseTarget.username ||
+    target.password !== baseTarget.password ||
+    target.dbName === baseTarget.dbName
+  ) {
+    throw new Error(`${label} must use a separate database on the validated local test server.`);
+  }
+  return target;
+}
+
+const legacyTarget = fixtureTarget(process.env.MIGRATION_FIXTURE_DATABASE_URL, "Migration fixture");
+const schemaTarget = fixtureTarget(process.env.MIGRATION_SCHEMA_PUSH_DATABASE_URL, "Schema-push fixture");
+if (legacyTarget.dbName === schemaTarget.dbName) {
+  throw new Error("Migration and schema-push fixtures must use separate databases.");
+}
+
+function databaseConfig(target) {
+  return {
+    host: target.host,
+    port: target.parsed.port ? Number(target.parsed.port) : 3306,
+    user: target.username,
+    password: target.password,
+    database: target.dbName,
+  };
+}
+
+async function withConnection(target, action) {
+  const connection = await createConnection(databaseConfig(target));
+  try {
+    return await action(connection);
+  } finally {
+    await connection.end();
+  }
+}
+
+async function assertMariaDb10432(connection) {
+  const [rows] = await connection.query("SELECT VERSION() AS version");
+  const version = rows[0]?.version;
+  assert.match(String(version), /^10\.4\.32-MariaDB/i, "tests require MariaDB 10.4.32");
+}
+
+function childEnv(target) {
+  return {
+    ...process.env,
+    DATABASE_URL: target.url,
+    TEST_DATABASE_URL: target.url,
+  };
+}
+
+function migrationOptions(target, migrationFiles) {
+  return {
+    quiet: true,
+    migrationFiles,
+    env: childEnv(target),
+  };
+}
+
+function runMigrationScript(target, file) {
+  const tsxCli = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
+  const script = path.join(root, "scripts", file);
+  const result = spawnSync(process.execPath, [tsxCli, script], {
+    cwd: root,
+    env: childEnv(target),
+    encoding: "utf8",
+  });
+  if (result.error) throw result.error;
+  return {
+    status: result.status,
+    signal: result.signal,
+    output: `${result.stdout || ""}\n${result.stderr || ""}`
+      .replaceAll(baseTarget.url, "[redacted test database URL]")
+      .replaceAll(legacyTarget.url, "[redacted test database URL]")
+      .replaceAll(schemaTarget.url, "[redacted test database URL]"),
+  };
+}
+
+function normalizeCheck(clause) {
+  return String(clause).toLowerCase().replace(/`/g, "").replace(/\s+/g, "");
+}
+
+async function getValidationCheck(connection) {
+  const [rows] = await connection.query(
+    `SELECT CHECK_CLAUSE AS check_clause
+     FROM information_schema.CHECK_CONSTRAINTS
+     WHERE CONSTRAINT_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'student_term_validations'
+       AND CONSTRAINT_NAME = 'student_term_validations_state_check'`,
+  );
+  assert.equal(rows.length, 1, "validation state CHECK should exist exactly once");
+  return rows[0].check_clause;
+}
+
+async function insertValidation(connection, {
+  applicationId,
+  status,
+  validatedAt = null,
+  validatedByAdminId = null,
+  reason = null,
+  source = "digital",
+}) {
+  return connection.execute(
+    `INSERT INTO student_term_validations (
+       student_application_id, academic_term_id, status, grade_level_at_validation,
+       validated_at, validated_by_admin_id, reason, source
+     ) VALUES (?, 1, ?, 'Grade 11', ?, ?, ?, ?)`,
+    [applicationId, status, validatedAt, validatedByAdminId, reason, source],
+  );
+}
+
+function rejectsCheck(error) {
+  return error?.errno === 4025 || error?.code === "ER_CONSTRAINT_FAILED";
+}
+
+async function assertForeignKey(connection) {
+  const [rows] = await connection.query(
+    `SELECT
+       k.CONSTRAINT_NAME AS constraint_name,
+       k.COLUMN_NAME AS column_name,
+       k.REFERENCED_TABLE_NAME AS referenced_table_name,
+       k.REFERENCED_COLUMN_NAME AS referenced_column_name,
+       r.DELETE_RULE AS delete_rule
+     FROM information_schema.KEY_COLUMN_USAGE k
+     JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+       ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA
+      AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+      AND r.TABLE_NAME = k.TABLE_NAME
+     WHERE k.TABLE_SCHEMA = DATABASE()
+       AND k.TABLE_NAME = 'print_item_progress'
+       AND k.CONSTRAINT_NAME = 'print_item_progress_item_fk'
+       AND k.REFERENCED_TABLE_NAME IS NOT NULL`,
+  );
+  assert.deepEqual(rows, [{
+    constraint_name: "print_item_progress_item_fk",
+    column_name: "batch_item_id",
+    referenced_table_name: "print_batch_items",
+    referenced_column_name: "id",
+    delete_rule: "CASCADE",
+  }]);
+}
+
+test("MariaDB schema and historical migration fixtures", async (t) => {
+  await withConnection(legacyTarget, assertMariaDb10432);
+  await withConnection(schemaTarget, assertMariaDb10432);
+
+  await t.test("Drizzle push creates print progress foreign key", async () => {
+    const drizzleCli = path.join(root, "node_modules", "drizzle-kit", "bin.cjs");
+    const result = spawnSync(process.execPath, [drizzleCli, "push"], {
+      cwd: root,
+      env: childEnv(schemaTarget),
+      encoding: "utf8",
+    });
+    const output = `${result.stdout || ""}\n${result.stderr || ""}`
+      .replaceAll(baseTarget.url, "[redacted test database URL]")
+      .replaceAll(schemaTarget.url, "[redacted test database URL]");
+    assert.equal(result.error, undefined, output);
+    assert.equal(result.signal, null, output);
+    assert.equal(result.status, 0, output);
+    await withConnection(schemaTarget, assertForeignKey);
+  });
+
+  await t.test("orientation migrations upgrade the old schema in dependency order", async () => {
+    await withConnection(legacyTarget, async (connection) => {
+      await connection.query(
+        `CREATE TABLE id_template_config (
+           id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+           school_year VARCHAR(20) NOT NULL
+         ) ENGINE=InnoDB`,
+      );
+      await connection.execute(
+        "INSERT INTO id_template_config (school_year) VALUES (?)",
+        ["2026-2027"],
+      );
+    });
+
+    const migrationFiles = [
+      "migrate-portrait-template.ts",
+      "migrate-template-orientation.ts",
+    ];
+    assert.deepEqual(
+      resolveMigrationOrder(migrationFiles),
+      ["migrate-template-orientation.ts", "migrate-portrait-template.ts"],
+    );
+    assert.equal(
+      runMigrations(migrationOptions(legacyTarget, migrationFiles)),
+      true,
+      "actual orientation migration sequence should succeed",
+    );
+
+    await withConnection(legacyTarget, async (connection) => {
+      const [columns] = await connection.query(
+        `SELECT COLUMN_TYPE AS column_type, COLUMN_DEFAULT AS column_default
+         FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'id_template_config'
+           AND COLUMN_NAME = 'orientation'`,
+      );
+      assert.equal(columns.length, 1);
+      assert.equal(String(columns[0].column_type).toLowerCase(), "enum('landscape','portrait')");
+      assert.equal(columns[0].column_default, "portrait");
+      const [rows] = await connection.query("SELECT orientation FROM id_template_config");
+      assert.deepEqual(rows, [{ orientation: "portrait" }]);
+    });
+  });
+
+  await t.test("validation reason migration rejects bad data and preserves history", async () => {
+    await withConnection(legacyTarget, async (connection) => {
+      await connection.query("DROP TABLE id_template_config");
+      await connection.query(
+        "CREATE TABLE admin_users (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB",
+      );
+      await connection.query(
+        "CREATE TABLE student_applications (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB",
+      );
+      await connection.query(
+        `CREATE TABLE print_batch_items (
+           id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+           card_snapshot JSON NULL
+         ) ENGINE=InnoDB`,
+      );
+    });
+
+    const migrationFiles = [
+      "migrate-validation-card-snapshots.ts",
+      "migrate-validation-reason-check.ts",
+      "migrate-semester-validation-and-corrections.ts",
+    ];
+    assert.equal(
+      runMigrations(migrationOptions(legacyTarget, migrationFiles)),
+      true,
+      "fresh validation migrations should install",
+    );
+
+    await withConnection(legacyTarget, async (connection) => {
+      const initialCheck = normalizeCheck(await getValidationCheck(connection));
+      assert.match(initialCheck, /coalesce\(char_length\(trim\(reason\)\),0\)>=8/);
+      await connection.execute("INSERT INTO admin_users (id) VALUES (1)");
+      await connection.execute("INSERT INTO student_applications (id) VALUES (1), (2), (3), (4), (5), (6)");
+      await connection.execute(
+        "INSERT INTO academic_terms (school_year, semester, status) VALUES ('2026-2027', 'first', 'open')",
+      );
+
+      await assert.rejects(
+        () => insertValidation(connection, { applicationId: 1, status: "not_enrolled", reason: null }),
+        rejectsCheck,
+      );
+      await assert.rejects(
+        () => insertValidation(connection, { applicationId: 1, status: "exempt", reason: "short" }),
+        rejectsCheck,
+      );
+      await insertValidation(connection, {
+        applicationId: 1,
+        status: "not_enrolled",
+        reason: "Moved schools",
+      });
+      await insertValidation(connection, {
+        applicationId: 2,
+        status: "validated",
+        validatedAt: new Date("2026-11-30T12:00:00.000Z"),
+        validatedByAdminId: 1,
+      });
+      await assert.rejects(
+        () => insertValidation(connection, {
+          applicationId: 3,
+          status: "validated",
+          validatedAt: new Date("2026-11-30T12:00:00.000Z"),
+          validatedByAdminId: 1,
+          source: "physical_id_stamp",
+          reason: null,
+        }),
+        rejectsCheck,
+      );
+
+      await connection.query(
+        `ALTER TABLE student_term_validations
+         DROP CONSTRAINT student_term_validations_state_check,
+         ADD CONSTRAINT student_term_validations_state_check CHECK (
+           (status = 'validated' AND validated_at IS NOT NULL AND validated_by_admin_id IS NOT NULL)
+           OR (status <> 'validated' AND validated_at IS NULL AND validated_by_admin_id IS NULL
+             AND CHAR_LENGTH(TRIM(reason)) >= 8)
+         )`,
+      );
+      await connection.query("SET SESSION check_constraint_checks = OFF");
+      await insertValidation(connection, {
+        applicationId: 3,
+        status: "not_enrolled",
+        reason: null,
+      });
+      await insertValidation(connection, {
+        applicationId: 4,
+        status: "exempt",
+        reason: "short",
+      });
+      await connection.query("SET SESSION check_constraint_checks = ON");
+    });
+
+    const failedMigration = runMigrationScript(legacyTarget, "migrate-validation-reason-check.ts");
+    assert.notEqual(failedMigration.status, 0, "invalid historical rows must block the migration");
+    assert.match(failedMigration.output, /Found 2 non-validated validation record/);
+    await withConnection(legacyTarget, async (connection) => {
+      const [rows] = await connection.query(
+        `SELECT student_application_id, status, reason
+         FROM student_term_validations
+         WHERE student_application_id IN (3, 4)
+         ORDER BY student_application_id`,
+      );
+      assert.deepEqual(rows, [
+        { student_application_id: 3, status: "not_enrolled", reason: null },
+        { student_application_id: 4, status: "exempt", reason: "short" },
+      ]);
+      assert.doesNotMatch(normalizeCheck(await getValidationCheck(connection)), /coalesce/);
+      await connection.query(
+        "DELETE FROM student_term_validations WHERE student_application_id IN (3, 4)",
+      );
+    });
+
+    assert.equal(
+      runMigrations(migrationOptions(legacyTarget, ["migrate-validation-reason-check.ts"])),
+      true,
+      "corrective validation migration should install after fixture rows are removed",
+    );
+    assert.equal(
+      runMigrations(migrationOptions(legacyTarget, ["migrate-validation-reason-check.ts"])),
+      true,
+      "corrective validation migration should be idempotent",
+    );
+    await withConnection(legacyTarget, async (connection) => {
+      assert.match(normalizeCheck(await getValidationCheck(connection)), /coalesce\(char_length\(trim\(reason\)\),0\)>=8/);
+      await assert.rejects(
+        () => insertValidation(connection, { applicationId: 5, status: "revoked", reason: null }),
+        rejectsCheck,
+      );
+      await assert.rejects(
+        () => insertValidation(connection, { applicationId: 5, status: "revoked", reason: "tiny" }),
+        rejectsCheck,
+      );
+    });
+  });
+
+  await t.test("print progress migration preserves orphan rows and installs cascading FK", async () => {
+    await withConnection(legacyTarget, async (connection) => {
+      await connection.query(
+        `CREATE TABLE print_item_progress (
+           batch_item_id INT NOT NULL PRIMARY KEY,
+           batch_id INT NOT NULL,
+           state VARCHAR(12) NOT NULL,
+           updated_at DATETIME(3) NOT NULL,
+           INDEX print_item_progress_batch_state_idx (batch_id, state)
+         ) ENGINE=InnoDB`,
+      );
+      await connection.query("INSERT INTO print_batch_items (id) VALUES (501)");
+      await connection.query(
+        `INSERT INTO print_item_progress (batch_item_id, batch_id, state, updated_at)
+         VALUES (501, 1, 'printed', NOW(3)), (502, 1, 'printing', NOW(3))`,
+      );
+    });
+
+    const failedMigration = runMigrationScript(legacyTarget, "migrate-print-progress-foreign-key.ts");
+    assert.notEqual(failedMigration.status, 0, "orphaned rows must block the migration");
+    assert.match(failedMigration.output, /Found 1 orphaned print progress row/);
+    await withConnection(legacyTarget, async (connection) => {
+      const [rows] = await connection.query("SELECT batch_item_id FROM print_item_progress ORDER BY batch_item_id");
+      assert.deepEqual(rows, [{ batch_item_id: 501 }, { batch_item_id: 502 }]);
+      await connection.query("DELETE FROM print_item_progress WHERE batch_item_id = 502");
+    });
+
+    const migrationFiles = ["migrate-print-progress-foreign-key.ts"];
+    assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+    assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+    await withConnection(legacyTarget, async (connection) => {
+      await assertForeignKey(connection);
+      const [constraintCount] = await connection.query(
+        `SELECT COUNT(*) AS count
+         FROM information_schema.TABLE_CONSTRAINTS
+         WHERE CONSTRAINT_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'print_item_progress'
+           AND CONSTRAINT_NAME = 'print_item_progress_item_fk'
+           AND CONSTRAINT_TYPE = 'FOREIGN KEY'`,
+      );
+      assert.equal(Number(constraintCount[0].count), 1);
+      await connection.query("DELETE FROM print_batch_items WHERE id = 501");
+      const [progress] = await connection.query(
+        "SELECT batch_item_id FROM print_item_progress WHERE batch_item_id = 501",
+      );
+      assert.deepEqual(progress, []);
+    });
+  });
+});

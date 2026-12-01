@@ -5,7 +5,7 @@ import path from "node:path";
 // so TypeScript has no declaration for it. The runtime contract is exercised
 // through the typed stubs below.
 // @ts-expect-error -- .mjs module without type declarations
-import { runMigrations } from "../scripts/migrate-all.mjs";
+import { resolveMigrationOrder, runMigrations } from "../scripts/migrate-all.mjs";
 
 const SCRIPT_DIR = "/virtual/scripts";
 
@@ -31,22 +31,23 @@ type SpawnStub = ((command: string, args: string[], options: unknown) => SpawnRe
 type RunMigrationsOptions = {
   quiet?: boolean;
   scriptsDir?: string;
+  migrationFiles?: string[];
+  dependencies?: Record<string, string[]>;
+  env?: NodeJS.ProcessEnv;
   spawnSync?: (command: string, args: string[], options: unknown) => SpawnResult;
   readdirSync?: (dir: string) => string[];
 };
 
 const runMigrationsTyped = runMigrations as (options?: RunMigrationsOptions) => boolean;
+const resolveMigrationOrderTyped = resolveMigrationOrder as (
+  files: string[],
+  dependencies?: Record<string, string[]>,
+) => string[];
 
-function names(files: string[]): string[] {
-  return files.map((name) => name);
-}
-
-// Build the path the runner passes to spawnSync (path.join("scripts", file)).
 function scriptPath(file: string): string {
   return path.join("scripts", file);
 }
 
-// A spawnSync stub that records every invocation and returns scripted results.
 function fakeSpawn(results: Array<SpawnResult | (() => SpawnResult)>): SpawnStub {
   const calls: SpawnCall[] = [];
   const fn = ((command: string, args: string[], options: unknown): SpawnResult => {
@@ -62,104 +63,147 @@ function fakeSpawn(results: Array<SpawnResult | (() => SpawnResult)>): SpawnStub
 
 const ok = (stdout = "done"): SpawnResult => ({ status: 0, stdout, stderr: "" });
 
-test("all migrations succeed returns true and runs every script in order", () => {
-  const files = names(["migrate-b.ts", "migrate-a.ts", "migrate-c.ts"]);
-  const spawn = fakeSpawn([ok("a"), ok("b"), ok("c")]);
-  const readdir = () => files;
+test("registered migrations obey dependencies and stable ordering", () => {
+  const files = [
+    "migrate-validation-reason-check.ts",
+    "migrate-template-orientation.ts",
+    "migrate-validation-card-snapshots.ts",
+    "migrate-semester-validation-and-corrections.ts",
+    "migrate-portrait-template.ts",
+    "migrate-notification-acknowledgement.ts",
+    "migrate-admin-profile-sharing.ts",
+  ];
+  const order = resolveMigrationOrderTyped(files);
 
+  assert.ok(order.indexOf("migrate-template-orientation.ts") < order.indexOf("migrate-portrait-template.ts"));
+  assert.ok(
+    order.indexOf("migrate-semester-validation-and-corrections.ts") <
+      order.indexOf("migrate-validation-card-snapshots.ts"),
+  );
+  assert.ok(
+    order.indexOf("migrate-semester-validation-and-corrections.ts") <
+      order.indexOf("migrate-validation-reason-check.ts"),
+  );
+  assert.deepEqual(
+    resolveMigrationOrderTyped([
+      "migrate-template-design.ts",
+      "migrate-notification-acknowledgement.ts",
+      "migrate-admin-profile-sharing.ts",
+    ]),
+    [
+      "migrate-admin-profile-sharing.ts",
+      "migrate-notification-acknowledgement.ts",
+      "migrate-template-design.ts",
+    ],
+  );
+});
+
+test("independent migrations execute in deterministic order", () => {
+  const spawn = fakeSpawn([ok("admin"), ok("notifications")]);
   const result = runMigrationsTyped({
     quiet: true,
     scriptsDir: SCRIPT_DIR,
+    migrationFiles: [
+      "migrate-notification-acknowledgement.ts",
+      "migrate-admin-profile-sharing.ts",
+    ],
     spawnSync: spawn,
-    readdirSync: readdir,
   });
 
   assert.equal(result, true);
-  // Sorted alphabetically: a, b, c.
   assert.deepEqual(spawn.calls.map((call) => call.file), [
-    scriptPath("migrate-a.ts"),
-    scriptPath("migrate-b.ts"),
-    scriptPath("migrate-c.ts"),
+    scriptPath("migrate-admin-profile-sharing.ts"),
+    scriptPath("migrate-notification-acknowledgement.ts"),
   ]);
 });
 
-test("first migration failing returns false and stops immediately", () => {
-  const files = names(["migrate-a.ts", "migrate-b.ts", "migrate-c.ts"]);
-  const spawn = fakeSpawn([
-    { status: 1, stdout: "", stderr: "boom" },
-    ok("b"),
-    ok("c"),
-  ]);
-  const readdir = () => files;
-
+test("missing dependencies fail before any migration executes", () => {
+  const spawn = fakeSpawn([ok()]);
   const result = runMigrationsTyped({
     quiet: true,
     scriptsDir: SCRIPT_DIR,
+    migrationFiles: ["migrate-portrait-template.ts"],
     spawnSync: spawn,
-    readdirSync: readdir,
   });
 
   assert.equal(result, false);
-  // Only the first script ran.
-  assert.equal(spawn.calls.length, 1);
-  assert.equal(spawn.calls[0].file, scriptPath("migrate-a.ts"));
+  assert.equal(spawn.calls.length, 0);
 });
 
-test("subsequent migrations do not execute after a failure", () => {
-  const files = names(["migrate-a.ts", "migrate-b.ts", "migrate-c.ts"]);
+test("dependency cycles fail before any migration executes", () => {
+  const spawn = fakeSpawn([ok()]);
+  const result = runMigrationsTyped({
+    quiet: true,
+    scriptsDir: SCRIPT_DIR,
+    migrationFiles: ["migrate-a.ts", "migrate-b.ts"],
+    dependencies: {
+      "migrate-a.ts": ["migrate-b.ts"],
+      "migrate-b.ts": ["migrate-a.ts"],
+    },
+    spawnSync: spawn,
+  });
+
+  assert.equal(result, false);
+  assert.equal(spawn.calls.length, 0);
+});
+
+test("unknown migration files are rejected before execution", () => {
+  const spawn = fakeSpawn([ok()]);
+  const result = runMigrationsTyped({
+    quiet: true,
+    scriptsDir: SCRIPT_DIR,
+    migrationFiles: ["migrate-unregistered.ts"],
+    spawnSync: spawn,
+  });
+
+  assert.equal(result, false);
+  assert.equal(spawn.calls.length, 0);
+});
+
+test("a failed migration prevents subsequent migrations from executing", () => {
   const spawn = fakeSpawn([
-    ok("a"),
+    ok("admin"),
     { status: 2, stdout: "partial", stderr: "failed hard" },
-    ok("c"),
+    ok("must not run"),
   ]);
-  const readdir = () => files;
-
   const result = runMigrationsTyped({
     quiet: true,
     scriptsDir: SCRIPT_DIR,
+    migrationFiles: [
+      "migrate-print-progress-foreign-key.ts",
+      "migrate-notification-acknowledgement.ts",
+      "migrate-admin-profile-sharing.ts",
+    ],
     spawnSync: spawn,
-    readdirSync: readdir,
   });
 
   assert.equal(result, false);
   assert.deepEqual(spawn.calls.map((call) => call.file), [
-    scriptPath("migrate-a.ts"),
-    scriptPath("migrate-b.ts"),
+    scriptPath("migrate-admin-profile-sharing.ts"),
+    scriptPath("migrate-notification-acknowledgement.ts"),
   ]);
 });
 
-test("a migration terminated by a signal (null status) is treated as failure", () => {
-  const files = names(["migrate-a.ts", "migrate-b.ts"]);
-  const spawn = fakeSpawn([
-    { status: null, signal: "SIGKILL", stdout: "", stderr: "" },
-    ok("b"),
-  ]);
-  const readdir = () => files;
-
+test("a migration terminated by a signal is treated as failure", () => {
+  const spawn = fakeSpawn([{ status: null, signal: "SIGKILL", stdout: "", stderr: "" }, ok()]);
   const result = runMigrationsTyped({
     quiet: true,
     scriptsDir: SCRIPT_DIR,
+    migrationFiles: ["migrate-admin-profile-sharing.ts", "migrate-notification-acknowledgement.ts"],
     spawnSync: spawn,
-    readdirSync: readdir,
   });
 
   assert.equal(result, false);
   assert.equal(spawn.calls.length, 1);
 });
 
-test("a spawn error (result.error) is treated as failure and stops the run", () => {
-  const files = names(["migrate-a.ts", "migrate-b.ts"]);
-  const spawn = fakeSpawn([
-    { status: 0, error: new Error("ENOENT"), stdout: "", stderr: "" },
-    ok("b"),
-  ]);
-  const readdir = () => files;
-
+test("a spawn result error is treated as failure and stops the run", () => {
+  const spawn = fakeSpawn([{ status: 0, error: new Error("ENOENT"), stdout: "", stderr: "" }, ok()]);
   const result = runMigrationsTyped({
     quiet: true,
     scriptsDir: SCRIPT_DIR,
+    migrationFiles: ["migrate-admin-profile-sharing.ts", "migrate-notification-acknowledgement.ts"],
     spawnSync: spawn,
-    readdirSync: readdir,
   });
 
   assert.equal(result, false);
@@ -167,62 +211,52 @@ test("a spawn error (result.error) is treated as failure and stops the run", () 
 });
 
 test("a thrown spawnSync exception is caught and reported as failure", () => {
-  const files = names(["migrate-a.ts", "migrate-b.ts"]);
   const spawn = fakeSpawn([
     () => {
       throw new Error("spawn exploded");
     },
-    ok("b"),
+    ok(),
   ]);
-  const readdir = () => files;
-
   const result = runMigrationsTyped({
     quiet: true,
     scriptsDir: SCRIPT_DIR,
+    migrationFiles: ["migrate-admin-profile-sharing.ts", "migrate-notification-acknowledgement.ts"],
     spawnSync: spawn,
-    readdirSync: readdir,
   });
 
   assert.equal(result, false);
   assert.equal(spawn.calls.length, 1);
 });
 
-test("non-migration files are ignored", () => {
-  const files = names([
-    "migrate-a.ts",
-    "dev.mjs",
-    "share.mjs",
-    "repair-invalid-student-records.ts",
-    "migrate-b.ts",
-  ]);
-  const spawn = fakeSpawn([ok("a"), ok("b")]);
-  const readdir = () => files;
-
+test("non-migration files are ignored and an empty migration set is a no-op", () => {
+  const spawn = fakeSpawn([ok(), ok()]);
   const result = runMigrationsTyped({
     quiet: true,
     scriptsDir: SCRIPT_DIR,
+    readdirSync: () => [
+      "dev.mjs",
+      "repair-invalid-student-records.ts",
+      "migrate-notification-acknowledgement.ts",
+      "migrate-admin-profile-sharing.ts",
+    ],
     spawnSync: spawn,
-    readdirSync: readdir,
   });
 
   assert.equal(result, true);
   assert.deepEqual(spawn.calls.map((call) => call.file), [
-    scriptPath("migrate-a.ts"),
-    scriptPath("migrate-b.ts"),
+    scriptPath("migrate-admin-profile-sharing.ts"),
+    scriptPath("migrate-notification-acknowledgement.ts"),
   ]);
-});
 
-test("an empty migration set is a successful no-op", () => {
-  const spawn = fakeSpawn([ok()]);
-  const readdir = () => [] as string[];
-
-  const result = runMigrationsTyped({
-    quiet: true,
-    scriptsDir: SCRIPT_DIR,
-    spawnSync: spawn,
-    readdirSync: readdir,
-  });
-
-  assert.equal(result, true);
-  assert.equal(spawn.calls.length, 0);
+  const emptySpawn = fakeSpawn([]);
+  assert.equal(
+    runMigrationsTyped({
+      quiet: true,
+      scriptsDir: SCRIPT_DIR,
+      readdirSync: () => [],
+      spawnSync: emptySpawn,
+    }),
+    true,
+  );
+  assert.equal(emptySpawn.calls.length, 0);
 });

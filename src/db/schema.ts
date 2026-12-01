@@ -254,7 +254,7 @@ export const studentTermValidations = mysqlTable(
       "student_term_validations_state_check",
       sql`(${t.status} = 'validated' AND ${t.validatedAt} IS NOT NULL AND ${t.validatedByAdminId} IS NOT NULL)
         OR (${t.status} <> 'validated' AND ${t.validatedAt} IS NULL AND ${t.validatedByAdminId} IS NULL
-          AND CHAR_LENGTH(TRIM(${t.reason})) >= 8)`,
+          AND COALESCE(CHAR_LENGTH(TRIM(${t.reason})), 0) >= 8)`,
     ),
     check(
       "student_term_validations_provenance_check",
@@ -384,7 +384,14 @@ export const printItemProgress = mysqlTable(
     state: varchar("state", { length: 12 }).notNull(),
     updatedAt: datetime("updated_at", { mode: "date", fsp: 3 }).notNull(),
   },
-  (t) => [index("print_item_progress_batch_state_idx").on(t.batchId, t.state)],
+  (t) => [
+    index("print_item_progress_batch_state_idx").on(t.batchId, t.state),
+    foreignKey({
+      name: "print_item_progress_item_fk",
+      columns: [t.batchItemId],
+      foreignColumns: [printBatchItems.id],
+    }).onDelete("cascade"),
+  ],
 );
 
 export const notificationLogs = mysqlTable(
