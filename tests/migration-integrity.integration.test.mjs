@@ -215,6 +215,47 @@ async function assertCompositeIndexes(connection) {
   assert.deepEqual(childIndexes, [{ columns: "batch_item_id,batch_id" }]);
 }
 
+async function assertTemplateSingletonGuard(connection) {
+  const [columns] = await connection.query(
+    `SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type,
+            EXTRA AS extra, GENERATION_EXPRESSION AS generation_expression
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'id_template_config'
+       AND COLUMN_NAME = 'singleton_guard'`,
+  );
+  assert.equal(columns.length, 1);
+  assert.equal(
+    String(columns[0].column_type).toLowerCase().replace(/\(\d+\)/, ""),
+    "int",
+  );
+  assert.equal(String(columns[0].extra).toUpperCase(), "VIRTUAL GENERATED");
+  assert.equal(String(columns[0].generation_expression).replace(/[\s()'"`]/g, ""), "1");
+
+  const [indexes] = await connection.query(
+    `SELECT NON_UNIQUE AS non_unique,
+            GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns
+     FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'id_template_config'
+       AND INDEX_NAME = 'id_template_config_singleton_uq'
+     GROUP BY INDEX_NAME`,
+  );
+  assert.deepEqual(indexes, [{ non_unique: 0, columns: "singleton_guard" }]);
+}
+
+async function createLegacyTemplateConfig(connection) {
+  await connection.query("DROP TABLE IF EXISTS id_template_config");
+  await connection.query(
+    `CREATE TABLE id_template_config (
+       id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+       version INT NOT NULL DEFAULT 1,
+       school_year VARCHAR(20) NOT NULL,
+       updated_at DATETIME(3) NOT NULL
+     ) ENGINE=InnoDB`,
+  );
+}
+
 test("MariaDB schema and historical migration fixtures", async (t) => {
   await withConnection(legacyTarget, assertMariaDb10432);
   await withConnection(schemaTarget, assertMariaDb10432);
@@ -234,6 +275,32 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
     assert.equal(result.status, 0, output);
     await withConnection(schemaTarget, assertForeignKey);
     await withConnection(schemaTarget, assertCompositeIndexes);
+    await withConnection(schemaTarget, assertTemplateSingletonGuard);
+    await withConnection(schemaTarget, async (connection) => {
+      await connection.execute(
+        "INSERT INTO id_template_config (school_year) VALUES (?)",
+        ["2030-2031"],
+      );
+      await assert.rejects(() =>
+        connection.execute(
+          "INSERT INTO id_template_config (school_year) VALUES (?)",
+          ["2031-2032"],
+        ),
+      );
+      await assert.rejects(() =>
+        connection.execute(
+          "INSERT INTO id_template_config (school_year, singleton_guard) VALUES (?, 2)",
+          ["2031-2032"],
+        ),
+      );
+      await connection.execute(
+        "UPDATE id_template_config SET singleton_guard = 2 WHERE id = 1",
+      );
+      const [rows] = await connection.query(
+        "SELECT singleton_guard FROM id_template_config WHERE id = 1",
+      );
+      assert.deepEqual(rows, [{ singleton_guard: 1 }]);
+    });
   });
 
   await t.test("orientation migrations upgrade the old schema in dependency order", async () => {
@@ -651,6 +718,143 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
       assert.equal(progress[0].updated_at, printedTimestamp);
       assert.equal(progress[1].state, "printing");
       assert.equal(progress[1].run_id, "123e4567-e89b-42d3-a456-426614174000");
+    });
+  });
+
+  await t.test("template singleton migration upgrades legacy schemas without changing configuration rows", async (t) => {
+    const migrationFiles = ["migrate-template-config-singleton.ts"];
+
+    await t.test("missing table is skipped safely", async () => {
+      await withConnection(legacyTarget, async (connection) => {
+        await connection.query("DROP TABLE IF EXISTS id_template_config");
+      });
+      assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+    });
+
+    await t.test("empty legacy table and repeated execution succeed", async () => {
+      await withConnection(legacyTarget, createLegacyTemplateConfig);
+      assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+      assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+      await withConnection(legacyTarget, async (connection) => {
+        await assertTemplateSingletonGuard(connection);
+        const [rows] = await connection.query("SELECT id FROM id_template_config");
+        assert.deepEqual(rows, []);
+      });
+    });
+
+    await t.test("one existing row survives unchanged", async () => {
+      await withConnection(legacyTarget, async (connection) => {
+        await createLegacyTemplateConfig(connection);
+        await connection.execute(
+          `INSERT INTO id_template_config (id, version, school_year, updated_at)
+           VALUES (41, 9, '2029-2030', '2028-07-14 08:09:10.123')`,
+        );
+      });
+      assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+      assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+      await withConnection(legacyTarget, async (connection) => {
+        await assertTemplateSingletonGuard(connection);
+        const [rows] = await connection.query(
+          `SELECT id, version, school_year,
+                  DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f') AS updated_at
+           FROM id_template_config`,
+        );
+        assert.deepEqual(rows, [{
+          id: 41,
+          version: 9,
+          school_year: "2029-2030",
+          updated_at: "2028-07-14 08:09:10.123000",
+        }]);
+      });
+    });
+
+    await t.test("duplicate legacy rows fail closed and remain unchanged", async () => {
+      await withConnection(legacyTarget, async (connection) => {
+        await createLegacyTemplateConfig(connection);
+        await connection.query(
+          `INSERT INTO id_template_config (id, version, school_year, updated_at)
+           VALUES
+             (51, 2, '2027-2028', '2026-07-01 01:02:03.004'),
+             (52, 4, '2029-2030', '2028-07-02 04:05:06.007')`,
+        );
+      });
+      const failedMigration = runMigrationScript(legacyTarget, migrationFiles[0]);
+      assert.notEqual(failedMigration.status, 0);
+      assert.match(failedMigration.output, /Found 2 rows in id_template_config/);
+      assert.match(failedMigration.output, /id=51, version=2, school_year=2027-2028/);
+      assert.match(failedMigration.output, /id=52, version=4, school_year=2029-2030/);
+      assert.match(failedMigration.output, /manually reconcile/i);
+      await withConnection(legacyTarget, async (connection) => {
+        const [rows] = await connection.query(
+          `SELECT id, version, school_year,
+                  DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f') AS updated_at
+           FROM id_template_config ORDER BY id`,
+        );
+        assert.deepEqual(rows, [
+          { id: 51, version: 2, school_year: "2027-2028", updated_at: "2026-07-01 01:02:03.004000" },
+          { id: 52, version: 4, school_year: "2029-2030", updated_at: "2028-07-02 04:05:06.007000" },
+        ]);
+      });
+    });
+
+    await t.test("a generated column without its index resumes successfully", async () => {
+      await withConnection(legacyTarget, async (connection) => {
+        await createLegacyTemplateConfig(connection);
+        await connection.execute(
+          `INSERT INTO id_template_config (id, version, school_year, updated_at)
+           VALUES (61, 3, '2030-2031', '2029-07-03 07:08:09.010')`,
+        );
+        await connection.query(
+          `ALTER TABLE id_template_config
+           ADD COLUMN singleton_guard INT GENERATED ALWAYS AS (1) VIRTUAL`,
+        );
+      });
+      assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+      await withConnection(legacyTarget, async (connection) => {
+        await assertTemplateSingletonGuard(connection);
+        const [rows] = await connection.query(
+          "SELECT id, version, school_year FROM id_template_config",
+        );
+        assert.deepEqual(rows, [{ id: 61, version: 3, school_year: "2030-2031" }]);
+      });
+    });
+
+    await t.test("conflicting guard columns and indexes fail without altering them", async () => {
+      await withConnection(legacyTarget, async (connection) => {
+        await createLegacyTemplateConfig(connection);
+        await connection.query(
+          "ALTER TABLE id_template_config ADD COLUMN singleton_guard INT NOT NULL DEFAULT 1",
+        );
+      });
+      const badColumn = runMigrationScript(legacyTarget, migrationFiles[0]);
+      assert.notEqual(badColumn.status, 0);
+      assert.match(badColumn.output, /singleton_guard exists with an unexpected definition/);
+
+      await withConnection(legacyTarget, async (connection) => {
+        await createLegacyTemplateConfig(connection);
+        await connection.query(
+          `ALTER TABLE id_template_config
+           ADD COLUMN singleton_guard INT GENERATED ALWAYS AS (1) VIRTUAL`,
+        );
+        await connection.query(
+          "CREATE INDEX id_template_config_singleton_uq ON id_template_config (singleton_guard)",
+        );
+      });
+      const badIndex = runMigrationScript(legacyTarget, migrationFiles[0]);
+      assert.notEqual(badIndex.status, 0);
+      assert.match(badIndex.output, /id_template_config_singleton_uq exists with an unexpected definition/);
+      await withConnection(legacyTarget, async (connection) => {
+        const [indexes] = await connection.query(
+          `SELECT NON_UNIQUE AS non_unique,
+                  GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns
+           FROM information_schema.STATISTICS
+           WHERE TABLE_SCHEMA = DATABASE()
+             AND TABLE_NAME = 'id_template_config'
+             AND INDEX_NAME = 'id_template_config_singleton_uq'
+           GROUP BY INDEX_NAME`,
+        );
+        assert.deepEqual(indexes, [{ non_unique: 1, columns: "singleton_guard" }]);
+      });
     });
   });
 });

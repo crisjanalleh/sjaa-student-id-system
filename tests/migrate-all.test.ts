@@ -72,6 +72,7 @@ test("registered migrations obey dependencies and stable ordering", () => {
     "migrate-portrait-template.ts",
     "migrate-print-progress-foreign-key.ts",
     "migrate-print-run-identity.ts",
+    "migrate-template-config-singleton.ts",
     "migrate-notification-acknowledgement.ts",
     "migrate-admin-profile-sharing.ts",
   ];

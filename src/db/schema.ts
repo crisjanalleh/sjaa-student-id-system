@@ -308,6 +308,7 @@ export const applicationChangeHistory = mysqlTable(
 
 export const idTemplateConfig = mysqlTable("id_template_config", {
   id: int("id").autoincrement().primaryKey(),
+  singletonGuard: int("singleton_guard").generatedAlwaysAs(sql`1`, { mode: "virtual" }),
   version: int("version").notNull().default(1),
   schoolYear: varchar("school_year", { length: 20 }).notNull(),
   orientation: mysqlEnum("orientation", ["landscape", "portrait"]).notNull().default("portrait"),
@@ -320,6 +321,7 @@ export const idTemplateConfig = mysqlTable("id_template_config", {
   createdAt: datetime("created_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
   updatedAt: datetime("updated_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
 }, (t) => [
+  uniqueIndex("id_template_config_singleton_uq").on(t.singletonGuard),
   foreignKey({
   name: "template_updated_admin_fk",
   columns: [t.updatedByAdminId],

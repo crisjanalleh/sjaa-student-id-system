@@ -1,5 +1,5 @@
 import "server-only";
-import { asc } from "drizzle-orm";
+import { asc, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   idTemplateConfig,
@@ -24,7 +24,20 @@ export async function getTemplateConfig(executor: Executor = db): Promise<Templa
     .limit(1);
   if (rows[0]) return rows[0];
 
-  const inserted = await executor
+  await initializeTemplateConfig(executor);
+  const created = await executor
+    .select()
+    .from(idTemplateConfig)
+    .orderBy(asc(idTemplateConfig.id))
+    .limit(1);
+  if (!created[0]) {
+    throw new Error("Template configuration initialization completed without a canonical row.");
+  }
+  return created[0];
+}
+
+async function initializeTemplateConfig(executor: Executor): Promise<void> {
+  await executor
     .insert(idTemplateConfig)
     .values({
       version: 1,
@@ -34,24 +47,22 @@ export async function getTemplateConfig(executor: Executor = db): Promise<Templa
       showEmergencyContact: true,
       signatoryName: "",
       signatoryTitle: "School Principal",
-    });
-  const created = await executor
-    .select()
-    .from(idTemplateConfig)
-    .orderBy(asc(idTemplateConfig.id))
-    .limit(1);
-  return created[0];
+    })
+    .onDuplicateKeyUpdate({ set: { id: sql`id` } });
 }
 
 export async function getTemplateConfigForUpdate(executor: Executor): Promise<TemplateRow> {
+  await initializeTemplateConfig(executor);
   const rows = await executor
     .select()
     .from(idTemplateConfig)
     .orderBy(asc(idTemplateConfig.id))
     .for("update")
     .limit(1);
-  if (rows[0]) return rows[0];
-  return getTemplateConfig(executor);
+  if (!rows[0]) {
+    throw new Error("Template configuration initialization completed without a canonical row.");
+  }
+  return rows[0];
 }
 
 export function templateSnapshot(row: TemplateRow) {
