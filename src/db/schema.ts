@@ -361,6 +361,7 @@ export const printBatchItems = mysqlTable(
   },
   (t) => [
     uniqueIndex("print_batch_items_application_uq").on(t.applicationId),
+    uniqueIndex("print_batch_items_id_batch_uq").on(t.id, t.batchId),
     index("print_batch_items_batch_idx").on(t.batchId),
     foreignKey({
       name: "batch_items_batch_fk",
@@ -405,10 +406,11 @@ export const printItemProgress = mysqlTable(
   (t) => [
     index("print_item_progress_batch_state_idx").on(t.batchId, t.state),
     index("print_item_progress_run_idx").on(t.batchId, t.runId, t.state),
+    index("print_item_progress_item_batch_idx").on(t.batchItemId, t.batchId),
     foreignKey({
-      name: "print_item_progress_item_fk",
-      columns: [t.batchItemId],
-      foreignColumns: [printBatchItems.id],
+      name: "print_item_progress_batch_item_fk",
+      columns: [t.batchItemId, t.batchId],
+      foreignColumns: [printBatchItems.id, printBatchItems.batchId],
     }).onDelete("cascade"),
   ],
 );

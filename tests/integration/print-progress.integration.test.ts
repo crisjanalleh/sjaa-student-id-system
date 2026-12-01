@@ -319,3 +319,38 @@ test("allCardsPrinted reads transaction-visible progress through its supplied ex
 
   assert.equal(await allCardsPrinted(batch.id, batch.itemIds.length, db), true);
 });
+
+test("print progress enforces matching batch/item references and cascades item deletion", async () => {
+  const first = await createBatch("FK-A", 1);
+  const second = await createBatch("FK-B", 1);
+  const updatedAt = new Date();
+
+  await db.insert(printItemProgress).values({
+    batchItemId: first.itemIds[0],
+    batchId: first.id,
+    runId: null,
+    state: "printed",
+    updatedAt,
+  });
+  await assert.rejects(
+    () => db.insert(printItemProgress).values({
+      batchItemId: second.itemIds[0],
+      batchId: first.id,
+      runId: null,
+      state: "printed",
+      updatedAt,
+    }),
+  );
+  await assert.rejects(
+    () => db.insert(printItemProgress).values({
+      batchItemId: 2147483647,
+      batchId: first.id,
+      runId: null,
+      state: "printed",
+      updatedAt,
+    }),
+  );
+
+  await db.delete(printBatchItems).where(eq(printBatchItems.id, first.itemIds[0]));
+  assert.deepEqual(await progressRows(first.id), []);
+});

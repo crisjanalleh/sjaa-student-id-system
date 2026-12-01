@@ -41,7 +41,10 @@ function ensureTable() {
       updated_at DATETIME(3) NOT NULL,
       INDEX print_item_progress_batch_state_idx (batch_id, state),
       INDEX print_item_progress_run_idx (batch_id, run_id, state),
-      CONSTRAINT print_item_progress_item_fk FOREIGN KEY (batch_item_id) REFERENCES print_batch_items(id) ON DELETE CASCADE
+      INDEX print_item_progress_item_batch_idx (batch_item_id, batch_id),
+      CONSTRAINT print_item_progress_batch_item_fk
+        FOREIGN KEY (batch_item_id, batch_id)
+        REFERENCES print_batch_items(id, batch_id) ON DELETE CASCADE
     )`);
   })().catch((error) => {
     tableReady = null;

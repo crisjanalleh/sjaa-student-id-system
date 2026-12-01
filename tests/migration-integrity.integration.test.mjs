@@ -160,6 +160,7 @@ async function assertForeignKey(connection) {
        k.COLUMN_NAME AS column_name,
        k.REFERENCED_TABLE_NAME AS referenced_table_name,
        k.REFERENCED_COLUMN_NAME AS referenced_column_name,
+       k.ORDINAL_POSITION AS ordinal_position,
        r.DELETE_RULE AS delete_rule
      FROM information_schema.KEY_COLUMN_USAGE k
      JOIN information_schema.REFERENTIAL_CONSTRAINTS r
@@ -168,16 +169,50 @@ async function assertForeignKey(connection) {
       AND r.TABLE_NAME = k.TABLE_NAME
      WHERE k.TABLE_SCHEMA = DATABASE()
        AND k.TABLE_NAME = 'print_item_progress'
-       AND k.CONSTRAINT_NAME = 'print_item_progress_item_fk'
-       AND k.REFERENCED_TABLE_NAME IS NOT NULL`,
+       AND k.CONSTRAINT_NAME = 'print_item_progress_batch_item_fk'
+       AND k.REFERENCED_TABLE_NAME IS NOT NULL
+     ORDER BY k.ORDINAL_POSITION`,
   );
-  assert.deepEqual(rows, [{
-    constraint_name: "print_item_progress_item_fk",
-    column_name: "batch_item_id",
-    referenced_table_name: "print_batch_items",
-    referenced_column_name: "id",
-    delete_rule: "CASCADE",
-  }]);
+  assert.deepEqual(rows, [
+    {
+      constraint_name: "print_item_progress_batch_item_fk",
+      column_name: "batch_item_id",
+      referenced_table_name: "print_batch_items",
+      referenced_column_name: "id",
+      ordinal_position: 1,
+      delete_rule: "CASCADE",
+    },
+    {
+      constraint_name: "print_item_progress_batch_item_fk",
+      column_name: "batch_id",
+      referenced_table_name: "print_batch_items",
+      referenced_column_name: "batch_id",
+      ordinal_position: 2,
+      delete_rule: "CASCADE",
+    },
+  ]);
+}
+
+async function assertCompositeIndexes(connection) {
+  const [parentIndexes] = await connection.query(
+    `SELECT NON_UNIQUE AS non_unique,
+            GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns
+     FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'print_batch_items'
+       AND INDEX_NAME = 'print_batch_items_id_batch_uq'
+     GROUP BY INDEX_NAME`,
+  );
+  assert.deepEqual(parentIndexes, [{ non_unique: 0, columns: "id,batch_id" }]);
+  const [childIndexes] = await connection.query(
+    `SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns
+     FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'print_item_progress'
+       AND INDEX_NAME = 'print_item_progress_item_batch_idx'
+     GROUP BY INDEX_NAME`,
+  );
+  assert.deepEqual(childIndexes, [{ columns: "batch_item_id,batch_id" }]);
 }
 
 test("MariaDB schema and historical migration fixtures", async (t) => {
@@ -198,6 +233,7 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
     assert.equal(result.signal, null, output);
     assert.equal(result.status, 0, output);
     await withConnection(schemaTarget, assertForeignKey);
+    await withConnection(schemaTarget, assertCompositeIndexes);
   });
 
   await t.test("orientation migrations upgrade the old schema in dependency order", async () => {
@@ -441,12 +477,12 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
     });
   });
 
-  await t.test("print progress migration preserves orphan rows and installs cascading FK", async () => {
+  await t.test("print progress migration rejects invalid rows and upgrades the legacy FK safely", async () => {
     await withConnection(legacyTarget, async (connection) => {
       await connection.query(
         "CREATE TABLE print_batches (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB",
       );
-      await connection.query("INSERT INTO print_batches (id) VALUES (1)");
+      await connection.query("INSERT INTO print_batches (id) VALUES (1), (2)");
       await connection.query(
         "ALTER TABLE print_batch_items ADD COLUMN batch_id INT NOT NULL DEFAULT 1",
       );
@@ -459,23 +495,48 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
            INDEX print_item_progress_batch_state_idx (batch_id, state)
          ) ENGINE=InnoDB`,
       );
-      await connection.query("INSERT INTO print_batch_items (id) VALUES (501)");
+      await connection.query("INSERT INTO print_batch_items (id, batch_id) VALUES (501, 1), (503, 2)");
       await connection.query(
         `INSERT INTO print_item_progress (batch_item_id, batch_id, state, updated_at)
-         VALUES (501, 1, 'printed', NOW(3)), (502, 1, 'printing', NOW(3))`,
+         VALUES
+           (501, 1, 'printed', '2026-11-30 12:34:56.789'),
+           (502, 1, 'printing', '2026-11-30 12:34:57.789'),
+           (503, 1, 'printing', '2026-11-30 12:34:58.789')`,
       );
     });
 
     const failedMigration = runMigrationScript(legacyTarget, "migrate-print-progress-foreign-key.ts");
-    assert.notEqual(failedMigration.status, 0, "orphaned rows must block the migration");
+    assert.notEqual(failedMigration.status, 0, "orphaned and mismatched rows must block the migration");
     assert.match(failedMigration.output, /Found 1 orphaned print progress row/);
+    assert.match(failedMigration.output, /Found 1 mismatched print progress row/);
     await withConnection(legacyTarget, async (connection) => {
-      const [rows] = await connection.query("SELECT batch_item_id FROM print_item_progress ORDER BY batch_item_id");
-      assert.deepEqual(rows, [{ batch_item_id: 501 }, { batch_item_id: 502 }]);
-      await connection.query("DELETE FROM print_item_progress WHERE batch_item_id = 502");
+      const [rows] = await connection.query(
+        `SELECT batch_item_id, batch_id, state,
+                DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f') AS updated_at
+         FROM print_item_progress ORDER BY batch_item_id`,
+      );
+      assert.deepEqual(rows, [
+        { batch_item_id: 501, batch_id: 1, state: "printed", updated_at: "2026-11-30 12:34:56.789000" },
+        { batch_item_id: 502, batch_id: 1, state: "printing", updated_at: "2026-11-30 12:34:57.789000" },
+        { batch_item_id: 503, batch_id: 1, state: "printing", updated_at: "2026-11-30 12:34:58.789000" },
+      ]);
+      await connection.query("DELETE FROM print_item_progress WHERE batch_item_id IN (502, 503)");
+      await connection.query(
+        `ALTER TABLE print_item_progress
+         ADD CONSTRAINT print_item_progress_item_fk
+         FOREIGN KEY (batch_item_id) REFERENCES print_batch_items (id) ON DELETE CASCADE`,
+      );
     });
 
     const migrationFiles = ["migrate-print-progress-foreign-key.ts"];
+    assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
+    await withConnection(legacyTarget, async (connection) => {
+      await connection.query(
+        `ALTER TABLE print_item_progress
+         ADD CONSTRAINT print_item_progress_item_fk
+         FOREIGN KEY (batch_item_id) REFERENCES print_batch_items (id) ON DELETE CASCADE`,
+      );
+    });
     assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
     assert.equal(runMigrations(migrationOptions(legacyTarget, migrationFiles)), true);
     await withConnection(legacyTarget, async (connection) => {
@@ -485,10 +546,45 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
          FROM information_schema.TABLE_CONSTRAINTS
          WHERE CONSTRAINT_SCHEMA = DATABASE()
            AND TABLE_NAME = 'print_item_progress'
-           AND CONSTRAINT_NAME = 'print_item_progress_item_fk'
+           AND CONSTRAINT_NAME = 'print_item_progress_batch_item_fk'
            AND CONSTRAINT_TYPE = 'FOREIGN KEY'`,
       );
       assert.equal(Number(constraintCount[0].count), 1);
+      const [legacyCount] = await connection.query(
+        `SELECT COUNT(*) AS count
+         FROM information_schema.TABLE_CONSTRAINTS
+         WHERE CONSTRAINT_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'print_item_progress'
+           AND CONSTRAINT_NAME = 'print_item_progress_item_fk'
+           AND CONSTRAINT_TYPE = 'FOREIGN KEY'`,
+      );
+      assert.equal(Number(legacyCount[0].count), 0);
+      await assertCompositeIndexes(connection);
+      const [validProgress] = await connection.query(
+        `SELECT batch_item_id, batch_id, state,
+                DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f') AS updated_at
+         FROM print_item_progress WHERE batch_item_id = 501`,
+      );
+      assert.deepEqual(validProgress, [{
+        batch_item_id: 501,
+        batch_id: 1,
+        state: "printed",
+        updated_at: "2026-11-30 12:34:56.789000",
+      }]);
+
+      await assert.rejects(
+        () => connection.query(
+          `INSERT INTO print_item_progress (batch_item_id, batch_id, state, updated_at)
+           VALUES (501, 2, 'printed', NOW(3))`,
+        ),
+      );
+      await assert.rejects(
+        () => connection.query(
+          `INSERT INTO print_item_progress (batch_item_id, batch_id, state, updated_at)
+           VALUES (599, 1, 'printed', NOW(3))`,
+        ),
+      );
+
       await connection.query("DELETE FROM print_batch_items WHERE id = 501");
       const [progress] = await connection.query(
         "SELECT batch_item_id FROM print_item_progress WHERE batch_item_id = 501",
