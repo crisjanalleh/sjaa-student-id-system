@@ -254,11 +254,11 @@ export const studentTermValidations = mysqlTable(
       "student_term_validations_state_check",
       sql`(${t.status} = 'validated' AND ${t.validatedAt} IS NOT NULL AND ${t.validatedByAdminId} IS NOT NULL)
         OR (${t.status} <> 'validated' AND ${t.validatedAt} IS NULL AND ${t.validatedByAdminId} IS NULL
-          AND COALESCE(CHAR_LENGTH(TRIM(${t.reason})), 0) >= 8)`,
+          AND CHAR_LENGTH(REGEXP_REPLACE(COALESCE(${t.reason}, ''), '[[:space:]]', '')) >= 8)`,
     ),
     check(
       "student_term_validations_provenance_check",
-      sql`${t.source} <> 'physical_id_stamp' OR COALESCE(CHAR_LENGTH(TRIM(${t.reason})), 0) >= 8`,
+      sql`${t.source} <> 'physical_id_stamp' OR CHAR_LENGTH(REGEXP_REPLACE(COALESCE(${t.reason}, ''), '[[:space:]]', '')) >= 8`,
     ),
     foreignKey({
       name: "student_term_validations_application_fk",

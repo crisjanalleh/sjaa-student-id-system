@@ -58,7 +58,7 @@ async function main() {
        ADD CONSTRAINT student_term_validations_provenance_check
        CHECK (
          source <> 'physical_id_stamp'
-         OR COALESCE(CHAR_LENGTH(TRIM(reason)), 0) >= 8
+         OR CHAR_LENGTH(REGEXP_REPLACE(COALESCE(reason, ''), '[[:space:]]', '')) >= 8
        )`,
     );
     console.log("Added the historical validation note constraint.");

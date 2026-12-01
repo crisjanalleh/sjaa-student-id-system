@@ -56,12 +56,19 @@ export function runMigrationFixtures({ env = process.env, spawnSync = defaultSpa
     legacy: fixtureUrl(base.url, `sjaa_migration_${runId}_legacy_test`),
     schemaPush: fixtureUrl(base.url, `sjaa_migration_${runId}_push_test`),
   };
+  const secrets = [
+    base.url,
+    base.username,
+    base.password,
+    base.parsed.username,
+    base.parsed.password,
+    ...Object.values(fixtureDatabases),
+  ];
   for (const [label, url] of Object.entries(fixtureDatabases)) {
     const target = validateTestDatabaseUrl(url);
     if (target.host !== base.host || target.username !== base.username || target.password !== base.password) {
       throw new Error(`Derived ${label} fixture URL did not preserve the validated local connection target.`);
     }
-    const secrets = [base.url, base.username, base.password];
   }
 
   const createDbScript = path.join(root, "scripts", "create-test-db.mjs");

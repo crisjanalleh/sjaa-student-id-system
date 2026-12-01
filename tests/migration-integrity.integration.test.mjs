@@ -52,6 +52,26 @@ async function assertMariaDb10432(connection) {
   const [rows] = await connection.query("SELECT VERSION() AS version");
   const version = rows[0]?.version;
   assert.match(String(version), /^10\.4\.32-MariaDB/i, "tests require MariaDB 10.4.32");
+  for (const [reason, expectedLength] of [
+    [null, 0],
+    ["short", 5],
+    ["\t".repeat(8), 0],
+    ["\n".repeat(8), 0],
+    [" \tshort\n  ", 5],
+    ["No change after review", 19],
+  ]) {
+    const [lengthRows] = await connection.execute(
+      `SELECT CHAR_LENGTH(
+         REGEXP_REPLACE(COALESCE(?, ''), '[[:space:]]', '')
+       ) AS non_whitespace_length`,
+      [reason],
+    );
+    assert.equal(
+      Number(lengthRows[0].non_whitespace_length),
+      expectedLength,
+      "MariaDB 10.4 REGEXP_REPLACE must count non-whitespace characters",
+    );
+  }
 }
 
 function childEnv(target) {
@@ -93,16 +113,23 @@ function normalizeCheck(clause) {
   return String(clause).toLowerCase().replace(/`/g, "").replace(/\s+/g, "");
 }
 
-async function getValidationCheck(connection) {
+async function getValidationCheck(connection, constraintName = "student_term_validations_state_check") {
   const [rows] = await connection.query(
     `SELECT CHECK_CLAUSE AS check_clause
      FROM information_schema.CHECK_CONSTRAINTS
      WHERE CONSTRAINT_SCHEMA = DATABASE()
        AND TABLE_NAME = 'student_term_validations'
-       AND CONSTRAINT_NAME = 'student_term_validations_state_check'`,
+       AND CONSTRAINT_NAME = ?`,
+    [constraintName],
   );
-  assert.equal(rows.length, 1, "validation state CHECK should exist exactly once");
+  assert.equal(rows.length, 1, `${constraintName} should exist exactly once`);
   return rows[0].check_clause;
+}
+
+function hasNonWhitespaceReasonCheck(clause) {
+  return normalizeCheck(clause).includes(
+    "char_length(regexp_replace(coalesce(reason,''),'[[:space:]]',''))>=8",
+  );
 }
 
 async function insertValidation(connection, {
@@ -246,22 +273,24 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
     );
 
     await withConnection(legacyTarget, async (connection) => {
-      const initialCheck = normalizeCheck(await getValidationCheck(connection));
-      assert.match(initialCheck, /coalesce\(char_length\(trim\(reason\)\),0\)>=8/);
+      assert.ok(hasNonWhitespaceReasonCheck(await getValidationCheck(connection)));
+      assert.ok(hasNonWhitespaceReasonCheck(
+        await getValidationCheck(connection, "student_term_validations_provenance_check"),
+      ));
       await connection.execute("INSERT INTO admin_users (id) VALUES (1)");
-      await connection.execute("INSERT INTO student_applications (id) VALUES (1), (2), (3), (4), (5), (6)");
+      await connection.execute(
+        "INSERT INTO student_applications (id) VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9), (10)",
+      );
       await connection.execute(
         "INSERT INTO academic_terms (school_year, semester, status) VALUES ('2026-2027', 'first', 'open')",
       );
 
-      await assert.rejects(
-        () => insertValidation(connection, { applicationId: 1, status: "not_enrolled", reason: null }),
-        rejectsCheck,
-      );
-      await assert.rejects(
-        () => insertValidation(connection, { applicationId: 1, status: "exempt", reason: "short" }),
-        rejectsCheck,
-      );
+      for (const reason of [null, "short", "\t".repeat(8), "\n".repeat(8), " \tshort\n  "]) {
+        await assert.rejects(
+          () => insertValidation(connection, { applicationId: 1, status: "not_enrolled", reason }),
+          rejectsCheck,
+        );
+      }
       await insertValidation(connection, {
         applicationId: 1,
         status: "not_enrolled",
@@ -288,10 +317,15 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
       await connection.query(
         `ALTER TABLE student_term_validations
          DROP CONSTRAINT student_term_validations_state_check,
+         DROP CONSTRAINT student_term_validations_provenance_check,
          ADD CONSTRAINT student_term_validations_state_check CHECK (
            (status = 'validated' AND validated_at IS NOT NULL AND validated_by_admin_id IS NOT NULL)
            OR (status <> 'validated' AND validated_at IS NULL AND validated_by_admin_id IS NULL
-             AND CHAR_LENGTH(TRIM(reason)) >= 8)
+             AND COALESCE(CHAR_LENGTH(TRIM(reason)), 0) >= 8)
+         ),
+         ADD CONSTRAINT student_term_validations_provenance_check CHECK (
+           source <> 'physical_id_stamp'
+           OR COALESCE(CHAR_LENGTH(TRIM(reason)), 0) >= 8
          )`,
       );
       await connection.query("SET SESSION check_constraint_checks = OFF");
@@ -305,49 +339,101 @@ test("MariaDB schema and historical migration fixtures", async (t) => {
         status: "exempt",
         reason: "short",
       });
+      await insertValidation(connection, {
+        applicationId: 5,
+        status: "revoked",
+        reason: "\t".repeat(8),
+      });
+      await insertValidation(connection, {
+        applicationId: 6,
+        status: "not_enrolled",
+        reason: "\n".repeat(8),
+      });
+      await insertValidation(connection, {
+        applicationId: 7,
+        status: "exempt",
+        reason: " \tshort\n  ",
+      });
+      await insertValidation(connection, {
+        applicationId: 8,
+        status: "validated",
+        validatedAt: new Date("2026-11-30T12:00:00.000Z"),
+        validatedByAdminId: 1,
+        source: "physical_id_stamp",
+        reason: "\t".repeat(8),
+      });
       await connection.query("SET SESSION check_constraint_checks = ON");
     });
 
     const failedMigration = runMigrationScript(legacyTarget, "migrate-validation-reason-check.ts");
     assert.notEqual(failedMigration.status, 0, "invalid historical rows must block the migration");
-    assert.match(failedMigration.output, /Found 2 non-validated validation record/);
+    assert.match(failedMigration.output, /Found 6 validation record/);
     await withConnection(legacyTarget, async (connection) => {
       const [rows] = await connection.query(
-        `SELECT student_application_id, status, reason
+        `SELECT student_application_id, status, reason, HEX(reason) AS reason_hex
          FROM student_term_validations
-         WHERE student_application_id IN (3, 4)
+         WHERE student_application_id BETWEEN 3 AND 8
          ORDER BY student_application_id`,
       );
       assert.deepEqual(rows, [
-        { student_application_id: 3, status: "not_enrolled", reason: null },
-        { student_application_id: 4, status: "exempt", reason: "short" },
+        { student_application_id: 3, status: "not_enrolled", reason: null, reason_hex: null },
+        { student_application_id: 4, status: "exempt", reason: "short", reason_hex: "73686F7274" },
+        { student_application_id: 5, status: "revoked", reason: "\t".repeat(8), reason_hex: "0909090909090909" },
+        { student_application_id: 6, status: "not_enrolled", reason: "\n".repeat(8), reason_hex: "0A0A0A0A0A0A0A0A" },
+        { student_application_id: 7, status: "exempt", reason: " \tshort\n  ", reason_hex: "200973686F72740A2020" },
+        { student_application_id: 8, status: "validated", reason: "\t".repeat(8), reason_hex: "0909090909090909" },
       ]);
-      assert.doesNotMatch(normalizeCheck(await getValidationCheck(connection)), /coalesce/);
+      assert.doesNotMatch(normalizeCheck(await getValidationCheck(connection)), /regexp_replace/);
+      assert.doesNotMatch(
+        normalizeCheck(await getValidationCheck(connection, "student_term_validations_provenance_check")),
+        /regexp_replace/,
+      );
       await connection.query(
-        "DELETE FROM student_term_validations WHERE student_application_id IN (3, 4)",
+        "DELETE FROM student_term_validations WHERE student_application_id BETWEEN 3 AND 8",
       );
     });
 
+    const correctiveMigrations = [
+      "migrate-validation-card-snapshots.ts",
+      "migrate-validation-reason-check.ts",
+    ];
     assert.equal(
-      runMigrations(migrationOptions(legacyTarget, ["migrate-validation-reason-check.ts"])),
+      runMigrations(migrationOptions(legacyTarget, correctiveMigrations)),
       true,
       "corrective validation migration should install after fixture rows are removed",
     );
     assert.equal(
-      runMigrations(migrationOptions(legacyTarget, ["migrate-validation-reason-check.ts"])),
+      runMigrations(migrationOptions(legacyTarget, correctiveMigrations)),
       true,
       "corrective validation migration should be idempotent",
     );
     await withConnection(legacyTarget, async (connection) => {
-      assert.match(normalizeCheck(await getValidationCheck(connection)), /coalesce\(char_length\(trim\(reason\)\),0\)>=8/);
+      assert.ok(hasNonWhitespaceReasonCheck(await getValidationCheck(connection)));
+      assert.ok(hasNonWhitespaceReasonCheck(
+        await getValidationCheck(connection, "student_term_validations_provenance_check"),
+      ));
+      for (const reason of [null, "short", "\t".repeat(8), "\n".repeat(8), " \tshort\n  "]) {
+        await assert.rejects(
+          () => insertValidation(connection, { applicationId: 9, status: "revoked", reason }),
+          rejectsCheck,
+        );
+      }
       await assert.rejects(
-        () => insertValidation(connection, { applicationId: 5, status: "revoked", reason: null }),
+        () => insertValidation(connection, {
+          applicationId: 9,
+          status: "validated",
+          validatedAt: new Date("2026-11-30T12:00:00.000Z"),
+          validatedByAdminId: 1,
+          source: "physical_id_stamp",
+          reason: "\t".repeat(8),
+        }),
         rejectsCheck,
       );
-      await assert.rejects(
-        () => insertValidation(connection, { applicationId: 5, status: "revoked", reason: "tiny" }),
-        rejectsCheck,
-      );
+      await insertValidation(connection, {
+        applicationId: 10,
+        status: "not_enrolled",
+        reason: "No change after review",
+      });
     });
   });
 

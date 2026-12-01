@@ -28,7 +28,7 @@ export const MIGRATION_DEPENDENCIES = Object.freeze({
   "migrate-template-design.ts": [],
   "migrate-template-orientation.ts": [],
   "migrate-validation-card-snapshots.ts": ["migrate-semester-validation-and-corrections.ts"],
-  "migrate-validation-reason-check.ts": ["migrate-semester-validation-and-corrections.ts"],
+  "migrate-validation-reason-check.ts": ["migrate-validation-card-snapshots.ts"],
 });
 
 const MAX_DETAIL_LINES = 3;

@@ -84,6 +84,10 @@ test("registered migrations obey dependencies and stable ordering", () => {
     order.indexOf("migrate-semester-validation-and-corrections.ts") <
       order.indexOf("migrate-validation-reason-check.ts"),
   );
+  assert.ok(
+    order.indexOf("migrate-validation-card-snapshots.ts") <
+      order.indexOf("migrate-validation-reason-check.ts"),
+  );
   assert.deepEqual(
     resolveMigrationOrderTyped([
       "migrate-template-design.ts",
