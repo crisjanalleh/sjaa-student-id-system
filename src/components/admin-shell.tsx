@@ -264,11 +264,21 @@ export default function AdminShell({
         </button>
         <SjaaLogo className="h-8 w-8 object-contain" />
         <span className="truncate text-sm font-bold">Student ID Administration</span>
-        {totalUnread > 0 && (
-          <span className="nav-badge ml-auto" aria-label={`${totalUnread} new`}>
-            {badgeText(totalUnread)}
-          </span>
-        )}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {totalUnread > 0 && (
+            <span className="nav-badge" aria-label={`${totalUnread} new`}>
+              {badgeText(totalUnread)}
+            </span>
+          )}
+          <Link
+            href="/admin/profile"
+            className="sb-topbar-avatar"
+            aria-label={`Account: ${fullName}`}
+            title={`${fullName} — profile`}
+          >
+            {avatar}
+          </Link>
+        </div>
       </div>
       <button
         type="button"

@@ -169,10 +169,11 @@ export default function ProfileEditor({
       {/* Status Notifications */}
       {error && (
         <div
-          className="flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-700 dark:text-rose-300 shadow-xs animate-in fade-in slide-in-from-top-1 duration-200"
+          className="flex items-start gap-3 rounded-xl border p-4 text-sm shadow-xs animate-in fade-in slide-in-from-top-1 duration-200"
+          style={{ borderColor: "color-mix(in srgb, var(--danger) 30%, transparent)", background: "color-mix(in srgb, var(--danger) 10%, transparent)" }}
           role="alert"
         >
-          <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden />
+          <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0" style={{ color: "var(--danger)" }} aria-hidden />
           <div className="flex-1">
             <p className="font-bold">Unable to save profile</p>
             <p className="mt-0.5 text-xs opacity-90">{error}</p>
@@ -189,10 +190,11 @@ export default function ProfileEditor({
 
       {success && (
         <div
-          className="flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-800 dark:text-emerald-300 shadow-xs animate-in fade-in slide-in-from-top-1 duration-200"
+          className="flex items-start gap-3 rounded-xl border p-4 text-sm shadow-xs animate-in fade-in slide-in-from-top-1 duration-200"
+          style={{ borderColor: "color-mix(in srgb, var(--success) 30%, transparent)", background: "color-mix(in srgb, var(--success) 10%, transparent)" }}
           role="status"
         >
-          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" style={{ color: "var(--success)" }} aria-hidden />
           <div className="flex-1">
             <p className="font-bold">Changes saved</p>
             <p className="mt-0.5 text-xs opacity-90">{success}</p>
@@ -280,7 +282,8 @@ export default function ProfileEditor({
               <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end pt-2 sm:pt-0">
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm gap-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                  className="btn btn-ghost btn-sm gap-1.5 text-xs font-semibold"
+                  style={{ color: "var(--danger)" }}
                   onClick={() => setProfile((value) => ({ ...value, avatarDataUrl: null }))}
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
@@ -389,7 +392,14 @@ export default function ProfileEditor({
       <div className="card p-6 border border-[var(--line)] bg-[var(--elevated)] shadow-sm space-y-6">
         <div className="flex items-start justify-between border-b border-[var(--line)] pb-4">
           <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 ring-1 ring-amber-500/20">
+            <span
+              className="flex h-10 w-10 items-center justify-center rounded-xl"
+              style={{
+                background: "color-mix(in srgb, var(--accent-gold) 12%, transparent)",
+                color: "var(--accent-gold)",
+                boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent-gold) 22%, transparent)",
+              }}
+            >
               <KeyRound className="h-5 w-5" aria-hidden />
             </span>
             <div>
@@ -414,11 +424,11 @@ export default function ProfileEditor({
           {/* Current Password Field */}
           <div className="space-y-1.5 p-4 rounded-xl border border-[var(--line-strong)]/60 bg-[var(--card)]/50">
             <label className="lbl justify-between" htmlFor="profile_current_password">
-              <span className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400 font-bold">
+              <span className="inline-flex items-center gap-1.5 font-bold" style={{ color: "var(--danger)" }}>
                 <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span>Current Password</span>
               </span>
-              <span className="text-[10px] uppercase tracking-wider font-extrabold text-rose-600 dark:text-rose-400">
+              <span className="text-[10px] uppercase tracking-wider font-extrabold" style={{ color: "var(--danger)" }}>
                 (Required to authorize changes)
               </span>
             </label>
@@ -488,7 +498,7 @@ export default function ProfileEditor({
       {/* Sticky Bottom Actions Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border border-[var(--line)] bg-[var(--elevated)] shadow-sm">
         <div className="flex items-center gap-2 text-xs text-muted">
-          <Shield className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden />
+          <Shield className="h-4 w-4" style={{ color: "var(--success)" }} aria-hidden />
           <span>Security audit log will record profile modifications.</span>
         </div>
 

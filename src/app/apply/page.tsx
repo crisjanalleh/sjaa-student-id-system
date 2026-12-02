@@ -31,7 +31,7 @@ function AccessNotice({ reason }: { reason: string }) {
   const Icon = isExpired ? TimerReset : ShieldAlert;
   return (
     <div className="card mx-auto max-w-xl p-8 text-center">
-      <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full" style={{ background: "var(--bg)" }}>
+      <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full" style={{ background: "var(--field-bg)" }}>
         <Icon className="h-6 w-6" style={{ color: "var(--danger)" }} aria-hidden />
       </div>
       <h1 className="text-lg font-bold">

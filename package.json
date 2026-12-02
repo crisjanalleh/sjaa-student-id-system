@@ -16,6 +16,7 @@
     "test:migrations": "tsx --test tests/migrate-all.test.ts tests/migration-reason-check-definitions.test.ts",
     "test:repair-student-records": "tsx --test tests/student-record-repair.test.ts",
     "test:print-pagination": "tsx --test tests/print-pagination.test.ts",
+    "test:modal": "tsx --test tests/modal-lifecycle.test.ts",
     "test:print-review": "tsx --test tests/print-review-state.test.ts",
     "test:print-progress-summary": "tsx --test tests/print-progress-summary.test.ts",
     "test:crypto": "tsx --test tests/crypto.test.ts",

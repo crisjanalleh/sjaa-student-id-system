@@ -1,8 +1,22 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import { type ReactNode, useEffect, useRef, useCallback, useId, useLayoutEffect } from "react";
+import { type ReactNode, useEffect, useRef, useCallback, useId, useLayoutEffect, useState } from "react";
 import { X } from "lucide-react";
+import {
+  acquireScrollLock,
+  releaseScrollLock,
+  getFocusableElements,
+  prefersReducedMotion,
+} from "./modal-runtime";
+import {
+  EXIT_MS,
+  isInteractivePhase,
+  nextPhaseOnClose,
+  phaseAfterExit,
+  resolveTabWrap,
+  type ModalPhase,
+} from "./modal-logic";
 
 export interface ModalProps {
   isOpen: boolean;
@@ -22,94 +36,17 @@ export interface ModalProps {
   "aria-describedby"?: string;
 }
 
-const FOCUSABLE_SELECTOR = [
-  "a[href]",
-  "button:not([disabled])",
-  "textarea:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "[tabindex]:not([tabindex=\"-1\"])",
-].join(",");
-
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0
-  );
-}
-
 function trapFocus(container: HTMLElement, event: KeyboardEvent) {
   if (event.key !== "Tab") return;
 
   const focusable = getFocusableElements(container);
   if (focusable.length === 0) return;
 
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-
-  if (event.shiftKey) {
-    if (document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    }
-  } else {
-    if (document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-}
-
-interface ScrollLockToken {
-  id: symbol;
-  scrollY: number;
-  originalStyles: {
-    position: string;
-    top: string;
-    width: string;
-    overflow: string;
-    paddingRight: string;
-  };
-}
-
-const activeScrollLocks = new Set<symbol>();
-let scrollLockState: { scrollY: number; originalStyles: ScrollLockToken["originalStyles"] } | null = null;
-
-function acquireScrollLock(): symbol {
-  const token = Symbol("scroll-lock");
-  if (activeScrollLocks.size === 0) {
-    const scrollY = window.scrollY;
-    const originalStyles = {
-      position: document.body.style.position,
-      top: document.body.style.top,
-      width: document.body.style.width,
-      overflow: document.body.style.overflow,
-      paddingRight: document.body.style.paddingRight,
-    };
-    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
-    document.body.style.position = "fixed";
-    document.body.style.top = `-${scrollY}px`;
-    document.body.style.width = "100%";
-    document.body.style.overflow = "hidden";
-    if (scrollbarWidth > 0) {
-      document.body.style.paddingRight = `${scrollbarWidth}px`;
-    }
-    scrollLockState = { scrollY, originalStyles };
-  }
-  activeScrollLocks.add(token);
-  return token;
-}
-
-function releaseScrollLock(token: symbol) {
-  if (!activeScrollLocks.has(token)) return;
-  activeScrollLocks.delete(token);
-  if (activeScrollLocks.size === 0 && scrollLockState) {
-    document.body.style.position = scrollLockState.originalStyles.position;
-    document.body.style.top = scrollLockState.originalStyles.top;
-    document.body.style.width = scrollLockState.originalStyles.width;
-    document.body.style.overflow = scrollLockState.originalStyles.overflow;
-    document.body.style.paddingRight = scrollLockState.originalStyles.paddingRight;
-    window.scrollTo(0, scrollLockState.scrollY);
-    scrollLockState = null;
+  const activeIndex = focusable.indexOf(document.activeElement as HTMLElement);
+  const decision = resolveTabWrap({ activeIndex, count: focusable.length, shiftKey: event.shiftKey });
+  if (decision.wrap) {
+    event.preventDefault();
+    focusable[decision.targetIndex].focus();
   }
 }
 
@@ -154,6 +91,9 @@ export function Modal({
   const scrollLockTokenRef = useRef<symbol | null>(null);
   const modalIdRef = useRef<number>(-1);
   const generatedTitleId = useId();
+  const [phase, setPhase] = useState<ModalPhase>(isOpen ? "open" : "closed");
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  const exitTimer = useRef(0);
 
   const onCloseRef = useRef(onClose);
   const closeOnEscapeRef = useRef(closeOnEscape);
@@ -166,6 +106,24 @@ export function Modal({
     preventCloseWhileBusyRef.current = preventCloseWhileBusy;
     closeOnBackdropClickRef.current = closeOnBackdropClick;
   }, [onClose, closeOnEscape, preventCloseWhileBusy, closeOnBackdropClick]);
+
+  // Drive the open -> closing -> closed lifecycle so the panel can animate out.
+  // Uses React's "store previous props in state" pattern (guarded setState
+  // during render) instead of a synchronous setState inside an effect.
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (isOpen) {
+      setPhase("open");
+    } else {
+      setPhase((current) => (current === "open" ? nextPhaseOnClose(prefersReducedMotion()) : current));
+    }
+  }
+
+  useEffect(() => {
+    if (phase !== "closing") return;
+    exitTimer.current = window.setTimeout(() => setPhase(phaseAfterExit()), EXIT_MS);
+    return () => window.clearTimeout(exitTimer.current);
+  }, [phase]);
 
   const handleClose = useCallback(() => {
     if (preventCloseWhileBusyRef.current) return;
@@ -273,19 +231,25 @@ export function Modal({
     event.stopPropagation();
   }, []);
 
-  if (!isOpen) return null;
+  if (phase === "closed") return null;
 
+  const interactive = isInteractivePhase(phase);
   const panelId = titleId || generatedTitleId;
   const describedBy = ariaDescribedBy ? ` ${ariaDescribedBy}` : "";
 
   return createPortal(
     <div
       className={`sjaa-modal-backdrop ${className}`}
+      data-phase={phase}
+      inert={!interactive}
+      aria-hidden={!interactive || undefined}
       onClick={closeOnBackdropClick ? handleBackdropClick : undefined}
     >
       <div
         ref={panelRef}
         className={`sjaa-modal-panel ${SIZE_CLASSES[size]} ${panelClassName}`}
+        data-phase={phase}
+        inert={!interactive}
         role="dialog"
         aria-modal="true"
         aria-labelledby={panelId}

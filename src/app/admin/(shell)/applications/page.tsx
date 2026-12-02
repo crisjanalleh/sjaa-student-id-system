@@ -210,12 +210,12 @@ export default async function ApplicationsPage({
 
         {/* Results Table */}
         {rows.length === 0 ? (
-          <div className="px-6 py-16 text-center">
-            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--field-bg)] border border-[var(--line)] text-muted">
+          <div className="dash-empty">
+            <div className="dash-empty-icon">
               <Inbox className="h-7 w-7" aria-hidden />
             </div>
-            <p className="font-bold text-base text-[var(--ink)]">No applications found</p>
-            <p className="text-muted mt-1 text-xs max-w-sm mx-auto">
+            <p className="text-base font-bold text-[var(--ink)]">No applications found</p>
+            <p className="text-muted mt-1 max-w-sm text-xs">
               {q || status
                 ? "No applications matched your filter criteria. Try adjusting your search query or reset the filters."
                 : "Student ID applications will appear here as soon as students submit their application form."}

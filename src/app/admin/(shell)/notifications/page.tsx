@@ -187,12 +187,12 @@ export default async function NotificationsPage({
         </FilterForm>
 
         {rows.length === 0 ? (
-          <div className="px-6 py-16 text-center">
-            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--field-bg)] border border-[var(--line)] text-muted">
+          <div className="dash-empty">
+            <div className="dash-empty-icon">
               <BellOff className="h-7 w-7" aria-hidden />
             </div>
-            <p className="font-bold text-base text-[var(--ink)]">No notifications found</p>
-            <p className="text-muted mt-1 text-xs max-w-sm mx-auto">
+            <p className="text-base font-bold text-[var(--ink)]">No notifications found</p>
+            <p className="text-muted mt-1 max-w-sm text-xs">
               {hasFilters
                 ? "No email events matched your filter criteria. Try adjusting the filters or clearing them."
                 : "Email events appear here as applications move through the workflow."}

@@ -30,6 +30,7 @@ import {
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
 import { checkEmail, checkPhMobile, formatPhMobile } from "@/lib/format-check";
 import SelectField from "@/components/select-field";
+import { DialogFrame } from "@/components/modal";
 import SignatureField from "./signature-field";
 
 type FieldErrors = Record<string, string>;
@@ -165,11 +166,12 @@ function CropModal({
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Crop photo">
-      <div className="modal-panel p-5">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-bold">Adjust Photo</h3>
-          <button type="button" className="btn-ghost btn btn-sm" onClick={onCancel} aria-label="Cancel crop">
+    <DialogFrame label="Crop photo" onClose={onCancel} panelClassName="p-5">
+      {(requestClose) => (
+        <>
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-bold">Adjust Photo</h3>
+            <button type="button" className="btn-ghost btn btn-sm" onClick={requestClose} aria-label="Cancel crop">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -223,15 +225,16 @@ function CropModal({
           />
         </label>
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" className="btn btn-outline" onClick={onCancel}>
+          <button type="button" className="btn btn-outline" onClick={requestClose}>
             Cancel
           </button>
           <button type="button" className="btn btn-primary" onClick={confirm}>
             Use this photo
           </button>
         </div>
-      </div>
-    </div>
+        </>
+      )}
+    </DialogFrame>
   );
 }
 
@@ -292,11 +295,12 @@ function CameraModal({
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Take photo">
-      <div className="modal-panel p-5">
+    <DialogFrame label="Take photo" onClose={onCancel} panelClassName="p-5">
+      {(requestClose) => (
+        <>
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-sm font-bold">Take Photo</h3>
-          <button type="button" className="btn-ghost btn btn-sm" onClick={onCancel} aria-label="Close camera">
+          <button type="button" className="btn-ghost btn btn-sm" onClick={requestClose} aria-label="Close camera">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -321,7 +325,7 @@ function CameraModal({
           </>
         )}
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" className="btn btn-outline" onClick={onCancel}>
+          <button type="button" className="btn btn-outline" onClick={requestClose}>
             Cancel
           </button>
           {!error && (
@@ -330,8 +334,9 @@ function CameraModal({
             </button>
           )}
         </div>
-      </div>
-    </div>
+        </>
+      )}
+    </DialogFrame>
   );
 }
 
@@ -1075,8 +1080,9 @@ export default function ApplyForm({
         <CropModal src={cropSrc} onCancel={closeCrop} onConfirm={applyCropped} />
       )}
       {successCode && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Application submitted">
-          <div className="modal-panel p-6 text-center">
+        <DialogFrame label="Application submitted" panelClassName="p-6 text-center">
+          {() => (
+            <>
             <div
               className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full"
               style={{ background: "rgba(21,128,61,.12)" }}
@@ -1133,8 +1139,9 @@ export default function ApplyForm({
                 <RefreshCw className="h-4 w-4" aria-hidden /> Submit another application
               </button>
             </div>
-          </div>
-        </div>
+            </>
+          )}
+        </DialogFrame>
       )}
     </form>
   );

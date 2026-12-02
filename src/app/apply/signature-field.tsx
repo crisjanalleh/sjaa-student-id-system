@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
+import { DialogFrame } from "@/components/modal";
 
 // The ID signature box is 3:1. Every signature is trimmed and fitted into this frame,
 // so it lands on the ID the same way whether it was drawn or uploaded.
@@ -515,8 +516,9 @@ function SignaturePadModal({ onSave, onCancel }: { onSave: (dataUrl: string) => 
 
 function LandscapeIntro({ onContinue, onCancel }: { onContinue: () => void; onCancel: () => void }) {
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Before you sign">
-      <div className="modal-panel p-5">
+    <DialogFrame label="Before you sign" onClose={onCancel} panelClassName="p-5">
+      {(requestClose) => (
+        <>
         <div className="mb-3 flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-full" style={{ background: "color-mix(in srgb, var(--accent-fill) 14%, var(--card))" }}>
             <Smartphone className="h-5 w-5 -rotate-90" style={{ color: "var(--accent-fill)" }} aria-hidden />
@@ -546,15 +548,16 @@ function LandscapeIntro({ onContinue, onCancel }: { onContinue: () => void; onCa
           Your signature stays on your device until you submit the form.
         </p>
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" className="btn btn-outline" onClick={onCancel}>
+          <button type="button" className="btn btn-outline" onClick={requestClose}>
             Not now
           </button>
           <button type="button" className="btn btn-primary" onClick={onContinue}>
             <PenLine className="h-4 w-4" aria-hidden /> Open signature pad
           </button>
         </div>
-      </div>
-    </div>
+        </>
+      )}
+    </DialogFrame>
   );
 }
 

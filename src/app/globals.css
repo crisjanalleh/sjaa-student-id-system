@@ -69,6 +69,10 @@
   --academic-blue: #82b4ea;
   --accent-fill: #3a73ae;
   --accent-gold: #dfc062;
+  --action-primary: #3a73ae;
+  --action-primary-hover: #2f6199;
+  --selection-soft: #1b2a3d;
+  --surface-subtle: #1b2330;
   --danger: #f2868b;
   --success: #62d08c;
   --indicator-active: #4fc79a;
@@ -184,6 +188,10 @@ html[data-theme="twilight"] {
   --academic-blue: #93b8f2;
   --accent-fill: #4a6fb5;
   --accent-gold: #e8c86a;
+  --action-primary: #4a6fb5;
+  --action-primary-hover: #3f5f9e;
+  --selection-soft: #232a44;
+  --surface-subtle: #2a3150;
   --danger: #f4949b;
   --success: #7fd8a0;
   --indicator-active: #6fd3b0;
@@ -216,6 +224,10 @@ html[data-contrast="high"] {
   --line-strong: #1e293b;
   --field-bg: #ffffff;
   --academic-blue: #0b2a4a;
+  --action-primary: #0b2a4a;
+  --action-primary-hover: #06182b;
+  --selection-soft: #c7d7e8;
+  --surface-subtle: #e8edf3;
   --danger: #8f1111;
   --success: #0b5d2a;
 }
@@ -230,6 +242,10 @@ html[data-contrast="high"][data-theme="twilight"] {
   --line-strong: #e5e7eb;
   --field-bg: #000000;
   --academic-blue: #8cc4ff;
+  --action-primary: #2b5f99;
+  --action-primary-hover: #234f80;
+  --selection-soft: #0b2a4a;
+  --surface-subtle: #0a0f16;
   --danger: #ffb4b4;
   --success: #86efac;
 }
@@ -327,6 +343,10 @@ body {
     --academic-blue: #82b4ea;
     --accent-fill: #3a73ae;
     --accent-gold: #dfc062;
+    --action-primary: #3a73ae;
+    --action-primary-hover: #2f6199;
+    --selection-soft: #1b2a3d;
+    --surface-subtle: #1b2330;
     --danger: #f2868b;
     --success: #62d08c;
     --indicator-active: #4fc79a;
@@ -1663,6 +1683,30 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
   background: color-mix(in srgb, var(--academic-blue) 10%, var(--card));
   color: var(--ink);
 }
+.sb-icon-btn:focus-visible,
+.sb-link:focus-visible,
+.sb-topbar-avatar:focus-visible {
+  outline: 2px solid var(--academic-blue);
+  outline-offset: 2px;
+}
+.sb-topbar-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  text-decoration: none;
+  transition: box-shadow 0.15s ease;
+}
+.sb-topbar-avatar .sb-avatar {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  font-size: 14px;
+}
+.sb-topbar-avatar:hover .sb-avatar {
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--academic-blue);
+}
 .sb-close-btn,
 .sb-topbar,
 .sb-backdrop {
@@ -1744,6 +1788,7 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
 .sb-label {
   min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
   opacity: 1;
   transition: opacity 0.2s ease 0.08s;
 }
@@ -3446,6 +3491,7 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
   max-height: 90vh;
   overflow-y: auto;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+  animation: modal-in 0.18s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* Shared Modal (portal-rendered) uses higher z-index to sit above sidebar */
@@ -3552,10 +3598,63 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
     transform: none;
   }
 }
+@keyframes modal-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+@keyframes modal-backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Exit transition — applied via data-phase="closing" by Modal and DialogFrame.
+   The panel and backdrop animate out together; the component unmounts after
+   EXIT_MS (190ms) elapses. */
+.sjaa-modal-backdrop[data-phase="closing"],
+.modal-backdrop[data-phase="closing"] {
+  animation: modal-backdrop-out 0.19s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.sjaa-modal-panel[data-phase="closing"],
+.modal-panel[data-phase="closing"] {
+  animation: modal-out 0.19s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sjaa-modal-panel {
     animation: none;
   }
+  .modal-panel {
+    animation: none;
+  }
+  .sjaa-modal-backdrop[data-phase="closing"],
+  .modal-backdrop[data-phase="closing"],
+  .sjaa-modal-panel[data-phase="closing"],
+  .modal-panel[data-phase="closing"] {
+    animation: none;
+  }
+}
+
+/* Explicit reduced-motion preference (data-motion="reduce") mirrors the
+   media query so the toggle and the OS setting behave identically. */
+html[data-motion="reduce"] .sjaa-modal-panel,
+html[data-motion="reduce"] .modal-panel {
+  animation: none;
+}
+html[data-motion="reduce"] .sjaa-modal-backdrop[data-phase="closing"],
+html[data-motion="reduce"] .modal-backdrop[data-phase="closing"],
+html[data-motion="reduce"] .sjaa-modal-panel[data-phase="closing"],
+html[data-motion="reduce"] .modal-panel[data-phase="closing"] {
+  animation: none;
 }
 
 /* Batch print review workspace layout */
@@ -4148,7 +4247,18 @@ body {
 .textarea,
 .date-time-input,
 textarea,
-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+input[type="text"],
+input[type="email"],
+input[type="tel"],
+input[type="url"],
+input[type="password"],
+input[type="number"],
+input[type="search"],
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"],
+input[type="month"],
+input[type="week"] {
   border-radius: var(--radius-control);
   border-color: var(--line-strong);
   background: var(--field-bg);
@@ -4160,10 +4270,37 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
 .textarea:focus,
 .date-time-input:focus,
 textarea:focus,
-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus {
+input[type="text"]:focus,
+input[type="email"]:focus,
+input[type="tel"]:focus,
+input[type="url"]:focus,
+input[type="password"]:focus,
+input[type="number"]:focus,
+input[type="search"]:focus,
+input[type="date"]:focus,
+input[type="time"]:focus,
+input[type="datetime-local"]:focus,
+input[type="month"]:focus,
+input[type="week"]:focus {
   border-color: var(--academic-blue);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--academic-blue) 14%, transparent);
   outline: none;
+}
+
+/* Range sliders (template editor, photo crop): keep the native control and only
+   tint the filled track/thumb — no text-field border, background or focus ring. */
+input[type="range"] {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  accent-color: var(--academic-blue);
+}
+input[type="range"]:focus {
+  box-shadow: none;
+  outline: 2px solid var(--academic-blue);
+  outline-offset: 2px;
 }
 
 .lbl,

@@ -104,26 +104,37 @@ export function DashboardStatistics({ counts, insights }: { counts: DashboardCou
           ? "Oldest was submitted today"
           : `Oldest has waited ${plural(insights.oldestPendingDays, "day")}`
         : "Awaiting administrator approval";
-  const cards: { label: string; value: number; hint: string; href: string }[] = [
+  const cards: { label: string; value: number; hint: string; href: string; tone?: string }[] = [
     { label: "Total applications", value: counts.total, hint: totalHint, href: "/admin/applications" },
-    { label: "Pending review", value: counts.pending, hint: pendingHint, href: "/admin/applications?status=pending" },
-    { label: "Ready to print", value: counts.approved, hint: counts.approved === 0 ? "No approved applications are waiting" : "Approved and waiting for a print batch", href: "/admin/print" },
+    { label: "Pending review", value: counts.pending, hint: pendingHint, href: "/admin/applications?status=pending", tone: "pending" },
+    { label: "Ready to print", value: counts.approved, hint: counts.approved === 0 ? "No approved applications are waiting" : "Approved and waiting for a print batch", href: "/admin/print", tone: "approved" },
     {
       label: "IDs claimed",
       value: counts.claimed,
       hint: claimRate === null ? "No IDs have been printed yet" : `${claimRate}% of ${plural(handedOut, "printed ID")} collected`,
       href: "/admin/applications?status=claimed",
+      tone: "claimed",
     },
   ];
   return (
     <section aria-label="Application statistics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      {cards.map(({ label, value, hint, href }) => (
+      {cards.map(({ label, value, hint, href, tone }) => (
         <Link
           key={label}
           href={href}
           className="card block p-4 no-underline transition-colors hover:border-[var(--line-strong)]"
+          style={tone && value > 0 ? { boxShadow: `inset 3px 0 0 var(--st-${tone}), var(--shadow-rest)` } : undefined}
         >
-          <span className="text-muted block text-xs font-medium">{label}</span>
+          <span className="text-muted flex items-center gap-1.5 text-xs font-medium">
+            {tone && (
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ background: value > 0 ? `var(--st-${tone})` : "var(--line-strong)" }}
+                aria-hidden
+              />
+            )}
+            {label}
+          </span>
           <span className="mt-1 block text-2xl font-semibold leading-none tabular-nums text-[var(--ink)]">{nf(value)}</span>
           <span className="text-muted mt-2 block text-xs leading-snug">{hint}</span>
         </Link>
