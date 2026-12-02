@@ -109,7 +109,7 @@ export function IdSignaturePreview({ src, className = "" }: { src: string; class
         <img src={src} alt="Your signature as it will appear on your ID" className="absolute inset-0 h-full w-full object-contain" />
         <span className="absolute inset-x-3 bottom-2 border-t border-slate-300" aria-hidden />
       </div>
-      <figcaption className="text-muted mt-1 text-center text-[10px] font-semibold uppercase tracking-wide">
+      <figcaption className="text-muted mt-2 text-center text-xs font-medium">
         Preview · Student signature on ID
       </figcaption>
     </figure>

@@ -209,11 +209,8 @@ export default function ProfileEditor({
 
       {/* Hero Overview & Identity Card */}
       <div className="card overflow-hidden border border-[var(--line)] bg-[var(--elevated)] shadow-sm">
-        {/* Subtle decorative banner */}
-        <div className="h-20 bg-gradient-to-r from-[var(--academic-blue)]/25 via-[var(--accent-fill)]/15 to-transparent border-b border-[var(--line)]/60 relative" />
-
         <div className="px-6 pb-6 pt-0">
-          <div className="flex flex-col sm:flex-row items-start sm:items-end gap-5 -mt-10 mb-6">
+          <div className="flex flex-col sm:flex-row items-start sm:items-end gap-5 pt-6 mb-6">
             {/* Avatar with Interactive Click & Camera Trigger */}
             <div className="relative group shrink-0">
               <input

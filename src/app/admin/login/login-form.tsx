@@ -2,6 +2,7 @@
 
 import { Eye, EyeOff, Loader2, LockKeyhole, LogIn, TriangleAlert, User } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import styles from "./login-form.module.css";
 
 export default function LoginForm() {
   const [username, setUsername] = useState("");
@@ -39,27 +40,23 @@ export default function LoginForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form className={styles.form} onSubmit={onSubmit} noValidate>
       {error && (
-        <div
-          className="mb-4 flex items-start gap-2 rounded-xl border px-3 py-2.5 text-sm"
-          style={{ borderColor: "var(--danger)", background: "color-mix(in srgb, var(--danger) 8%, transparent)" }}
-          role="alert"
-        >
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--danger)" }} aria-hidden />
+        <div className={styles.error} role="alert">
+          <TriangleAlert className={styles.errorIcon} aria-hidden />
           <span>{error}</span>
         </div>
       )}
 
-      <div className="mb-3.5">
-        <label className="lbl" htmlFor="login_username">
+      <div className={styles.field}>
+        <label className={`lbl ${styles.label}`} htmlFor="login_username">
           Username
         </label>
-        <div className="relative">
-          <User className="text-muted pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" aria-hidden />
+        <div className={styles.control}>
+          <User className={styles.inputIcon} aria-hidden />
           <input
             id="login_username"
-            className="inp !h-10 !pl-10 !text-sm"
+            className={`inp ${styles.input}`}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"
@@ -69,16 +66,16 @@ export default function LoginForm() {
           />
         </div>
       </div>
-      <div className="mb-5">
-        <label className="lbl" htmlFor="login_password">
+      <div className={styles.field}>
+        <label className={`lbl ${styles.label}`} htmlFor="login_password">
           Password
         </label>
-        <div className="relative">
-          <LockKeyhole className="text-muted pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" aria-hidden />
+        <div className={styles.control}>
+          <LockKeyhole className={styles.inputIcon} aria-hidden />
           <input
             id="login_password"
             type={showPassword ? "text" : "password"}
-            className="inp !h-10 !pl-10 !pr-11 !text-sm"
+            className={`inp ${styles.input} ${styles.passwordInput}`}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="current-password"
@@ -87,7 +84,7 @@ export default function LoginForm() {
           />
           <button
             type="button"
-            className="text-muted absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg transition-colors hover:text-[var(--ink)]"
+            className={styles.passwordToggle}
             onClick={() => setShowPassword((v) => !v)}
             aria-label={showPassword ? "Hide password" : "Show password"}
             aria-pressed={showPassword}
@@ -96,7 +93,7 @@ export default function LoginForm() {
           </button>
         </div>
       </div>
-      <button type="submit" className="btn btn-primary w-full !py-2 text-sm" disabled={submitting}>
+      <button type="submit" className={`btn btn-primary ${styles.submit}`} disabled={submitting}>
         {submitting ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Verifying…

@@ -34,6 +34,7 @@ import PrintProgressDock from "@/components/print-progress/print-progress-dock";
 import { Modal } from "@/components/modal";
 import { readJsonResponse } from "@/lib/client-response";
 import type { UnreadCounts, UnreadSection } from "@/lib/unread";
+import { applySavedTheme } from "@/lib/preferences";
 
 const NAV: { href: string; label: string; icon: LucideIcon; exact: boolean; unread?: UnreadSection }[] = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
@@ -106,6 +107,10 @@ export default function AdminShell({
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [unread, setUnread] = useState<UnreadCounts>(initialUnread);
   const activeSection = NAV.find((item) => item.unread && pathname.startsWith(item.href))?.unread ?? null;
+
+  useEffect(() => {
+    applySavedTheme();
+  }, []);
 
   function toggleCollapsed() {
     setCollapsedPref(!collapsed);

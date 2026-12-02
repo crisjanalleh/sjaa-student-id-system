@@ -14,7 +14,6 @@ import {
   ShieldCheck,
   TriangleAlert,
   UserCog,
-  Users,
   XCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -95,48 +94,38 @@ export function DashboardStatistics({ counts, insights }: { counts: DashboardCou
             ? " · same as last month"
             : ` · ${trend > 0 ? "up" : "down"} ${nf(Math.abs(trend))} from last month`
           : ""
-      }.`
-    : "All recorded applications.";
+      }`
+    : "All recorded applications";
   const pendingHint =
     counts.pending === 0
-      ? "Nothing waiting. The review queue is clear."
+      ? "Nothing waiting; the review queue is clear"
       : insights?.oldestPendingDays != null
         ? insights.oldestPendingDays === 0
-          ? "Oldest was submitted today."
-          : `Oldest has waited ${plural(insights.oldestPendingDays, "day")}.`
-        : "Awaiting administrator approval.";
-  const cards: { label: string; value: number; hint: string; Icon: LucideIcon; accent: string; href: string }[] = [
-    { label: "Total applications", value: counts.total, hint: totalHint, Icon: Users, accent: "var(--academic-blue)", href: "/admin/applications" },
-    { label: "Pending review", value: counts.pending, hint: pendingHint, Icon: ClipboardList, accent: "var(--st-pending)", href: "/admin/applications?status=pending" },
-    { label: "Ready to print", value: counts.approved, hint: counts.approved === 0 ? "No approved applications are waiting." : "Approved and waiting for a print batch.", Icon: Printer, accent: "var(--st-approved)", href: "/admin/print" },
+          ? "Oldest was submitted today"
+          : `Oldest has waited ${plural(insights.oldestPendingDays, "day")}`
+        : "Awaiting administrator approval";
+  const cards: { label: string; value: number; hint: string; href: string }[] = [
+    { label: "Total applications", value: counts.total, hint: totalHint, href: "/admin/applications" },
+    { label: "Pending review", value: counts.pending, hint: pendingHint, href: "/admin/applications?status=pending" },
+    { label: "Ready to print", value: counts.approved, hint: counts.approved === 0 ? "No approved applications are waiting" : "Approved and waiting for a print batch", href: "/admin/print" },
     {
       label: "IDs claimed",
       value: counts.claimed,
-      hint: claimRate === null ? "No IDs have been printed yet." : `${claimRate}% of ${plural(handedOut, "printed ID")} collected.`,
-      Icon: PackageCheck,
-      accent: "var(--st-claimed)",
+      hint: claimRate === null ? "No IDs have been printed yet" : `${claimRate}% of ${plural(handedOut, "printed ID")} collected`,
       href: "/admin/applications?status=claimed",
     },
   ];
   return (
     <section aria-label="Application statistics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      {cards.map(({ label, value, hint, Icon, accent, href }) => (
+      {cards.map(({ label, value, hint, href }) => (
         <Link
           key={label}
           href={href}
-          className="card group flex items-start gap-3.5 p-4 no-underline transition-all hover:-translate-y-0.5 hover:shadow-md"
+          className="card block p-4 no-underline transition-colors hover:border-[var(--line-strong)]"
         >
-          <span
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
-            style={{ color: accent, background: `color-mix(in srgb, ${accent} 14%, transparent)` }}
-          >
-            <Icon className="h-5 w-5" aria-hidden />
-          </span>
-          <span className="min-w-0">
-            <span className="text-muted block text-[11px] font-bold uppercase tracking-wide">{label}</span>
-            <span className="mt-1 block text-3xl font-extrabold leading-none tabular-nums text-[var(--ink)]">{nf(value)}</span>
-            <span className="text-muted mt-1.5 block text-xs leading-snug">{hint}</span>
-          </span>
+          <span className="text-muted block text-xs font-medium">{label}</span>
+          <span className="mt-1 block text-2xl font-semibold leading-none tabular-nums text-[var(--ink)]">{nf(value)}</span>
+          <span className="text-muted mt-2 block text-xs leading-snug">{hint}</span>
         </Link>
       ))}
     </section>

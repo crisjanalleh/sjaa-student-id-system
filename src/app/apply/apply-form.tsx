@@ -55,18 +55,18 @@ function SectionHeader({
   badge?: string;
 }) {
   return (
-    <div className="mb-5 flex items-start gap-3 border-b pb-4" style={{ borderColor: "var(--line)" }}>
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--academic-blue)]/12 text-[var(--academic-blue)]">
-        <Icon className="h-5 w-5" aria-hidden />
+    <div className="mb-4 flex items-start gap-3 border-b pb-4" style={{ borderColor: "var(--line)" }}>
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-[var(--bg)] text-muted" style={{ borderColor: "var(--line)" }}>
+        <Icon className="h-4 w-4" aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--academic-blue)]">Step {step} of 4</p>
-        <h2 className="text-base font-extrabold tracking-tight text-[var(--ink)]">{title}</h2>
-        <p className="text-muted mt-0.5 text-xs leading-relaxed">{description}</p>
+        <p className="text-xs font-medium text-[var(--academic-blue)]">Step {step} of 4</p>
+        <h2 className="text-base font-semibold text-[var(--ink)]">{title}</h2>
+        <p className="text-muted mt-1 text-sm leading-5">{description}</p>
       </div>
       {badge && (
         <span
-          className="shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold"
+          className="shrink-0 rounded-md border px-2 py-1 text-xs font-medium"
           style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
         >
           {badge}
@@ -706,7 +706,7 @@ export default function ApplyForm({
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full" style={{ background: "var(--bg)" }}>
           <TimerReset className="h-6 w-6" style={{ color: "var(--danger)" }} aria-hidden />
         </div>
-        <h1 className="text-lg font-bold">Your form timed out</h1>
+        <h1 className="text-lg font-semibold">Your form timed out</h1>
         <p className="text-muted mt-2 text-sm leading-relaxed">
           To protect your information, the form closes after 30 minutes without activity, and what you typed has been cleared.
           Please scan the school&apos;s official application QR code again to start fresh — it only takes a few minutes.
@@ -736,10 +736,10 @@ export default function ApplyForm({
         <div className="card overflow-hidden">
           <div className="h-1" style={{ background: "var(--accent-gold)" }} />
           <div className="p-5 sm:p-6">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em]" style={{ color: "var(--academic-blue)" }}>
+            <p className="mb-2 text-xs font-medium" style={{ color: "var(--academic-blue)" }}>
               San Jose Adventist Academy · Student Services
             </p>
-            <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">Student ID Application</h1>
+            <h1 className="text-2xl font-semibold">Student ID Application</h1>
             <p className="text-muted mt-2 max-w-2xl text-sm leading-relaxed">
               Complete the details below to request your official school ID. Your
               application will be reviewed by the Administration Office.
@@ -755,8 +755,8 @@ export default function ApplyForm({
             </div>
           </div>
         </div>
-        <section className="mt-4 rounded-2xl border px-4 py-4" style={{ borderColor: "var(--line)", background: "var(--card)" }} aria-label="What to prepare">
-          <h2 className="text-sm font-bold">Before you begin, have these ready</h2>
+        <section className="mt-4 rounded-xl border px-4 py-4" style={{ borderColor: "var(--line)", background: "var(--card)" }} aria-label="What to prepare">
+          <h2 className="text-sm font-semibold">Before you begin, have these ready</h2>
           <ol className="mt-3 grid gap-3 text-xs leading-relaxed sm:grid-cols-3">
             {[
               "Your Student ID / LRN, grade level and an email address you can open.",
@@ -764,7 +764,7 @@ export default function ApplyForm({
               "About 5 minutes. The form closes after 30 minutes of no activity.",
             ].map((text, i) => (
               <li key={text} className="flex items-start gap-2.5">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--academic-blue)]/12 text-[11px] font-bold text-[var(--academic-blue)]">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--academic-blue)]/12 text-[11px] font-medium text-[var(--academic-blue)]">
                   {i + 1}
                 </span>
                 <span className="text-muted">{text}</span>
@@ -786,7 +786,7 @@ export default function ApplyForm({
       )}
 
       {/* --- Student information --- */}
-      <section className="card mb-5 p-5">
+      <section className="card mb-5 p-5 sm:p-6">
         <SectionHeader
           step={1}
           Icon={UserRound}
@@ -880,7 +880,7 @@ export default function ApplyForm({
       </section>
 
       {/* --- Contact & emergency --- */}
-      <section className="card mb-5 p-5">
+      <section className="card mb-5 p-5 sm:p-6">
         <SectionHeader
           step={2}
           Icon={Phone}
@@ -927,7 +927,7 @@ export default function ApplyForm({
       </section>
 
       {/* --- Photo --- */}
-      <section className="card mb-5 p-5">
+      <section className="card mb-5 p-5 sm:p-6">
         <SectionHeader
           step={3}
           Icon={Camera}
@@ -1010,7 +1010,7 @@ export default function ApplyForm({
       </section>
 
       {/* --- Privacy & consent --- */}
-      <section className="card mb-6 p-5">
+      <section className="card mb-6 p-5 sm:p-6">
         <SectionHeader
           step={4}
           Icon={ShieldCheck}
@@ -1083,14 +1083,14 @@ export default function ApplyForm({
             >
               <CheckCircle2 className="h-8 w-8" style={{ color: "var(--success)" }} aria-hidden />
             </div>
-            <h3 className="text-lg font-extrabold">Application Submitted</h3>
+            <h3 className="text-lg font-semibold">Application Submitted</h3>
             <p className="text-muted mt-1 text-sm">
               Save your Application Control Number. The Administration Office will
               review your application and contact you using the email address you provided.
             </p>
             <div className="application-receipt-print rounded-xl border p-5 text-left" style={{ borderColor: "var(--line)" }}>
               <div className="text-center">
-                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--academic-blue)" }}>{schoolName}</p>
+                <p className="text-xs font-medium" style={{ color: "var(--academic-blue)" }}>{schoolName}</p>
                 <p className="text-muted mt-1 text-[11px]">Student ID Application Receipt</p>
                 <p className="lbl mt-5">Application Control Number</p>
                 <p

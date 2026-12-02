@@ -6,22 +6,33 @@
 --------------------------------------------------------------------------- */
 :root {
   color-scheme: light;
-  --primary-navy: #183653;
-  --academic-blue: #2d5b83;
-  --accent-fill: #2d5b83;
-  --accent-gold: #e5c84b;
+  --primary-navy: #173B57;
+  --academic-blue: #245B83;
+  --accent-fill: #245B83;
+  --accent-gold: #D7AB3C;
   --warm-ivory: #f4f0e3;
-  --slate-gray: #626c76;
-  --bg: #f7f7f3;
+  --slate-gray: #526777;
+  --bg: #F5F7FA;
   --card: #ffffff;
   --elevated: #ffffff;
-  --ink: #252b31;
-  --muted: #626c76;
-  --line: #d9d9d0;
-  --line-strong: #c4c4b8;
+  --ink: #17212B;
+  --muted: #526777;
+  --line: #DCE4EC;
+  --line-strong: #C4D0DC;
   --field-bg: #ffffff;
-  --sidebar-bg: #183653;
-  --sidebar-ink: #f4f0e3;
+  --sidebar-bg: #FFFFFF;
+  --sidebar-ink: #173B57;
+  --action-primary: #245B83;
+  --action-primary-hover: #1D4B6B;
+  --selection-soft: #EAF2F8;
+  --surface-subtle: #F8FAFC;
+  --shadow-rest: 0 1px 2px rgba(23, 33, 43, 0.06), 0 4px 12px rgba(23, 33, 43, 0.04);
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-dialog: 16px;
+  --motion-fast: 140ms;
+  --motion-medium: 190ms;
+  --motion-ease: cubic-bezier(.2, .7, .2, 1);
   --danger: #b91c1c;
   --success: #15803d;
   --indicator-active: #10b981;
@@ -384,10 +395,8 @@ body {
   display: flex !important;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
   margin-bottom: 6px;
   line-height: 1.2;
@@ -607,7 +616,7 @@ textarea.inp {
   gap: 5px;
   font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: normal;
   border-radius: 999px;
   padding: 3px 10px;
   border: 1px solid transparent;
@@ -798,11 +807,11 @@ html[data-theme="twilight"] {
   color: var(--accent-gold);
 }
 .quick-tip-title {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: normal;
   margin-bottom: 3px;
+  text-transform: none;
 }
 .quick-tip-list {
   list-style: disc;
@@ -1109,10 +1118,8 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
   padding: 1px 7px;
   background: color-mix(in srgb, var(--accent-gold) 30%, var(--card));
   color: var(--ink);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 600;
 }
 .ax-upcoming { background: var(--line); color: var(--muted); }
 .ax-details {
@@ -1180,10 +1187,8 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
 }
 .ax-stat-label {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 .ax-stat-value {
   margin-top: 8px;
@@ -1373,9 +1378,7 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
   background: color-mix(in srgb, var(--academic-blue) 10%, var(--card));
   color: var(--academic-blue);
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 600;
 }
 /* Senior/Junior High switch: the front preview eases in instead of snapping. */
 @keyframes id-preview-swap {
@@ -1400,10 +1403,8 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
 }
 .tbl th {
   text-align: left;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
   padding: var(--d-cell-y) var(--d-cell-x);
   border-bottom: 1px solid var(--line);
@@ -1529,11 +1530,9 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
     content: attr(data-label);
     flex: 0 0 auto;
     color: var(--muted);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
+    font-size: 11px;
+    font-weight: 600;
     text-align: left;
-    text-transform: uppercase;
   }
   .qr-token-table td:first-child,
   .qr-token-table td:last-child {
@@ -1907,10 +1906,8 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
   align-items: center;
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 9.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 10.5px;
+  font-weight: 600;
   background: color-mix(in srgb, var(--academic-blue) 12%, transparent);
   color: var(--academic-blue);
 }
@@ -2170,10 +2167,8 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
 .admin-workspace-section-title {
   margin-bottom: 8px;
   color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
 }
 .pref-segment {
   display: grid;
@@ -3721,10 +3716,8 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
   padding: 0.5rem 0.75rem;
   background: var(--elevated);
   border-bottom: 1px solid var(--line);
-  font-size: 0.75rem;
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--muted);
 }
 
@@ -3886,10 +3879,8 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
 }
 
 .batch-print-detail-label {
-  font-size: 0.7rem;
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--muted);
 }
 
@@ -3919,9 +3910,8 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
   padding: 0.5rem 0.75rem;
   font-weight: 600;
   color: var(--muted);
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 12px;
+  font-weight: 600;
   border-bottom: 1px solid var(--line);
 }
 
@@ -4037,5 +4027,232 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
 @container (min-width: 500px) {
   .student-preview-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   SJAA modernization polish
+   Shared overrides keep the existing route behavior while unifying the UI.
+--------------------------------------------------------------------------- */
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--app-font);
+  text-rendering: optimizeLegibility;
+}
+
+.sidebar {
+  border-right: 1px solid var(--line);
+  box-shadow: none;
+}
+
+.sb-head,
+.sb-foot,
+.sb-topbar {
+  border-color: var(--line);
+}
+
+.sb-link {
+  min-height: 34px;
+  padding: var(--d-nav-y) 10px;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  transition: color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+
+.sb-link:hover {
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+
+.sb-link[data-active="true"] {
+  color: var(--academic-blue);
+  background: var(--selection-soft);
+  border: 1px solid color-mix(in srgb, var(--academic-blue) 14%, var(--line));
+}
+
+.sb-link[data-active="true"]::before {
+  width: 3px;
+  background: var(--academic-blue);
+}
+
+.sb-workspace-toggle,
+.sb-profile,
+.btn-signout {
+  border-radius: var(--radius-control);
+}
+
+.admin-main {
+  background: var(--bg);
+}
+
+.card,
+.panel,
+.list-card,
+.table-card {
+  border-color: var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-rest);
+}
+
+.card-flat,
+.flat-card {
+  box-shadow: none;
+}
+
+.btn,
+.btn-primary,
+.btn-outline,
+.btn-ghost,
+.btn-danger,
+.btn-navy,
+.btn-gold,
+.btn-signout {
+  min-height: 38px;
+  border-radius: var(--radius-control);
+  font-weight: 600;
+  transition: color var(--motion-fast) var(--motion-ease),
+    background var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease);
+}
+
+.btn-sm {
+  min-height: 32px;
+}
+
+.btn-primary,
+.btn-navy,
+.btn-gold {
+  background: var(--action-primary);
+  border-color: var(--action-primary);
+  color: #ffffff;
+}
+
+.btn-primary:hover,
+.btn-navy:hover,
+.btn-gold:hover {
+  background: var(--action-primary-hover);
+  border-color: var(--action-primary-hover);
+}
+
+.btn-outline {
+  border-color: var(--line-strong);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.inp,
+.select-trigger,
+.textarea,
+.date-time-input,
+textarea,
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  border-radius: var(--radius-control);
+  border-color: var(--line-strong);
+  background: var(--field-bg);
+  color: var(--ink);
+}
+
+.inp:focus,
+.select-trigger[data-open="true"],
+.textarea:focus,
+.date-time-input:focus,
+textarea:focus,
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus {
+  border-color: var(--academic-blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--academic-blue) 14%, transparent);
+  outline: none;
+}
+
+.lbl,
+.field-label {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.tbl th {
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+
+.tbl td {
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.tbl tbody tr:hover {
+  background: color-mix(in srgb, var(--academic-blue) 4%, var(--card));
+}
+
+.badge,
+.status-badge,
+.nav-badge {
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.sjaa-modal-backdrop,
+.modal-backdrop,
+.confirm-backdrop {
+  background: rgba(15, 23, 42, 0.46);
+}
+
+.sjaa-modal-panel,
+.modal-panel,
+.confirm-dialog {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-dialog);
+  background: var(--elevated);
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18);
+}
+
+.auth-page {
+  background: var(--bg);
+}
+
+.auth-card {
+  background: var(--card);
+  box-shadow: var(--shadow-rest);
+}
+
+.auth-brand {
+  min-height: 390px;
+}
+
+.metric-card {
+  border-radius: var(--radius-card);
+  box-shadow: none;
+  padding: 16px 18px;
+}
+
+.metric-value {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.metric-label {
+  font-weight: 600;
+}
+
+.student-application-page {
+  background: var(--bg);
+}
+
+@media (max-width: 768px) {
+  .admin-main {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .sjaa-modal-panel,
+  .modal-panel,
+  .confirm-dialog {
+    max-height: calc(100dvh - 24px);
   }
 }

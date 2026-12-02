@@ -1,0 +1,108 @@
+.form {
+  margin-top: 24px;
+}
+
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 20px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line));
+  border-radius: var(--radius-control);
+  padding: 12px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--card));
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.errorIcon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 2px;
+}
+
+.field + .field {
+  margin-top: 20px;
+}
+
+.label {
+  margin-bottom: 8px;
+}
+
+.control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input {
+  height: 48px;
+  padding-inline-start: 40px;
+  padding-inline-end: 12px;
+  font-size: 14px;
+}
+
+.passwordInput {
+  padding-inline-end: 48px;
+}
+
+.inputIcon {
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: 12px;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.control:focus-within .inputIcon {
+  color: var(--academic-blue);
+}
+
+.passwordToggle {
+  position: absolute;
+  inset-inline-end: 6px;
+  display: flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-control);
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+
+.passwordToggle:hover {
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.passwordToggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.submit {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 24px;
+  padding-block: 10px;
+  font-size: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .passwordToggle {
+    transition: none;
+  }
+
+  .submit :global(.animate-spin) {
+    animation: none;
+  }
+}

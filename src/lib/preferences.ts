@@ -18,7 +18,7 @@ export type Preferences = {
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
-  theme: "system",
+  theme: "light",
   density: "default",
   font: "default",
   typeface: "inter",
@@ -49,7 +49,7 @@ const TYPEFACES: TypefacePreference[] = ["segoe", "calibri", "georgia", "verdana
 const COLOR_FILTERS: ColorFilterPreference[] = ["protanopia", "deuteranopia", "tritanopia", "grayscale"];
 
 /** Runs before first paint (see layout.tsx) so saved preferences never flash. Keep in sync with KEYS. */
-export const PREFERENCES_BOOT_SCRIPT = `(function(){var d=document.documentElement;function g(k){try{return localStorage.getItem(k)}catch(e){return null}}function s(a,v,ok){if(ok.indexOf(v)>-1){d.setAttribute(a,v)}else{d.removeAttribute(a)}}s('data-theme',location.pathname==='/admin/login'?null:g('${KEYS.theme}'),${JSON.stringify(THEMES)});s('data-density',g('${KEYS.density}'),${JSON.stringify(DENSITIES)});s('data-font',g('${KEYS.font}'),${JSON.stringify(FONTS)});s('data-typeface',g('${KEYS.typeface}'),${JSON.stringify(TYPEFACES)});s('data-contrast',g('${KEYS.contrast}'),['high']);s('data-motion',g('${KEYS.reduceMotion}'),['reduce']);s('data-bold',g('${KEYS.bold}'),['on']);s('data-colorfilter',g('${KEYS.colorFilter}'),${JSON.stringify(COLOR_FILTERS)});})();`;
+export const PREFERENCES_BOOT_SCRIPT = `(function(){var d=document.documentElement;function g(k){try{return localStorage.getItem(k)}catch(e){return null}}function s(a,v,ok){if(ok.indexOf(v)>-1){d.setAttribute(a,v)}else{d.removeAttribute(a)}}var p=location.pathname;var admin=p==='/admin'||p.indexOf('/admin/')===0;var theme=p==='/admin/login'||p==='/setup'?'light':admin?(g('${KEYS.theme}')||'light'):null;s('data-theme',theme,${JSON.stringify(THEMES)});s('data-density',g('${KEYS.density}'),${JSON.stringify(DENSITIES)});s('data-font',g('${KEYS.font}'),${JSON.stringify(FONTS)});s('data-typeface',g('${KEYS.typeface}'),${JSON.stringify(TYPEFACES)});s('data-contrast',g('${KEYS.contrast}'),['high']);s('data-motion',g('${KEYS.reduceMotion}'),['reduce']);s('data-bold',g('${KEYS.bold}'),['on']);s('data-colorfilter',g('${KEYS.colorFilter}'),${JSON.stringify(COLOR_FILTERS)});})();`;
 
 function read(key: string): string | null {
   try {
@@ -69,7 +69,7 @@ let cached: Preferences = DEFAULT_PREFERENCES;
 /** Stable snapshot for useSyncExternalStore: identical content returns the identical object. */
 export function getPreferences(): Preferences {
   const next: Preferences = {
-    theme: pick(read(KEYS.theme), THEMES, "system"),
+    theme: pick(read(KEYS.theme), THEMES, "light"),
     density: pick(read(KEYS.density), DENSITIES, "default"),
     font: pick(read(KEYS.font), FONTS, "default"),
     typeface: pick(read(KEYS.typeface), TYPEFACES, "inter"),

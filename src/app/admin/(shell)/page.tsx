@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gte, isNull, lt, min, sql } from "drizzle-orm";
-import { LayoutDashboard, QrCode } from "lucide-react";
+import { QrCode } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAdminContext } from "@/lib/auth";
@@ -177,19 +177,14 @@ export default async function DashboardPage({
     <div className="mx-auto max-w-7xl space-y-5 pb-4">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 pt-1">
         <div className="min-w-0 flex-1">
-          <h1 className="flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--academic-blue)]/12 text-[var(--academic-blue)] ring-1 ring-[var(--academic-blue)]/20 shadow-xs">
-              <LayoutDashboard className="h-5 w-5" aria-hidden />
-            </span>
-            Dashboard
-          </h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--ink)]">Dashboard</h1>
           <p className="text-muted mt-1 text-sm">
             Monitor student applications, manage ID issuance, and track collection progress.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <GlobalSearch />
-          <Link href="/admin/qr" className="btn btn-gold btn-sm">
+          <Link href="/admin/qr" className="btn btn-outline btn-sm">
             <QrCode className="h-4 w-4" aria-hidden /> Generate Application QR
           </Link>
         </div>

@@ -4,12 +4,11 @@ import { useLayoutEffect } from "react";
 import { applySavedTheme } from "@/lib/preferences";
 
 /**
- * The sign-in page always follows the device's light/dark setting. Any theme
- * saved from the workspace is ignored here and restored when leaving the page.
+ * Sign-in stays Light-first. The workspace theme is restored after navigation.
  */
 export default function DeviceTheme() {
   useLayoutEffect(() => {
-    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.setAttribute("data-theme", "light");
     return () => applySavedTheme();
   }, []);
   return null;

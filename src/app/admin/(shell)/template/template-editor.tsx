@@ -214,7 +214,7 @@ export default function TemplateEditor({
 
   return (
     <form onSubmit={onSubmit}>
-      <div className="grid gap-5 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
         {/* Editor panel */}
         <section className="card h-fit p-5 lg:col-span-2">
           <h2 className="mb-4 flex items-center gap-2 text-sm font-bold text-[var(--ink)]">

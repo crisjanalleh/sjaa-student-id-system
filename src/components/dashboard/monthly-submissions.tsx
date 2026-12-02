@@ -103,8 +103,8 @@ export default function MonthlySubmissions({ months, year, earliestYear, current
       <dl className="grid grid-cols-1 gap-3 border-b border-[var(--line)] px-5 py-3.5 sm:grid-cols-3">
         {summary.map((item) => (
           <div key={item.label} className="min-w-0">
-            <dt className="text-muted text-[11px] font-semibold uppercase tracking-wide">{item.label}</dt>
-            <dd className="mt-0.5 truncate text-lg font-extrabold tabular-nums text-[var(--ink)]">{item.value}</dd>
+            <dt className="text-muted text-xs font-medium">{item.label}</dt>
+            <dd className="mt-0.5 truncate text-lg font-semibold tabular-nums text-[var(--ink)]">{item.value}</dd>
           </div>
         ))}
       </dl>
