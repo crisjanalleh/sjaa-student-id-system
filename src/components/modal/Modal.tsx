@@ -8,13 +8,17 @@ import {
   releaseScrollLock,
   getFocusableElements,
   prefersReducedMotion,
+  registerOverlay,
+  unregisterOverlay,
+  isTopmostOverlay,
+  handleTabTrap,
+  handleFocusContainment,
 } from "./modal-runtime";
 import {
   EXIT_MS,
   isInteractivePhase,
   nextPhaseOnClose,
   phaseAfterExit,
-  resolveTabWrap,
   type ModalPhase,
 } from "./modal-logic";
 
@@ -36,20 +40,6 @@ export interface ModalProps {
   "aria-describedby"?: string;
 }
 
-function trapFocus(container: HTMLElement, event: KeyboardEvent) {
-  if (event.key !== "Tab") return;
-
-  const focusable = getFocusableElements(container);
-  if (focusable.length === 0) return;
-
-  const activeIndex = focusable.indexOf(document.activeElement as HTMLElement);
-  const decision = resolveTabWrap({ activeIndex, count: focusable.length, shiftKey: event.shiftKey });
-  if (decision.wrap) {
-    event.preventDefault();
-    focusable[decision.targetIndex].focus();
-  }
-}
-
 const SIZE_CLASSES: Record<string, string> = {
   sm: "max-w-sm",
   md: "max-w-md",
@@ -57,17 +47,6 @@ const SIZE_CLASSES: Record<string, string> = {
   xl: "max-w-xl",
   full: "max-w-[90vw]",
 };
-
-interface ModalStackEntry {
-  id: number;
-  closeOnEscape: boolean;
-  preventCloseWhileBusy: boolean;
-  handleClose: () => void;
-  panelRef: React.RefObject<HTMLDivElement | null>;
-}
-
-const modalStack: ModalStackEntry[] = [];
-let modalIdCounter = 0;
 
 export function Modal({
   isOpen,
@@ -89,7 +68,7 @@ export function Modal({
   const panelRef = useRef<HTMLDivElement>(null);
   const previousActiveElement = useRef<HTMLElement | null>(null);
   const scrollLockTokenRef = useRef<symbol | null>(null);
-  const modalIdRef = useRef<number>(-1);
+  const overlayIdRef = useRef<number>(-1);
   const generatedTitleId = useId();
   const [phase, setPhase] = useState<ModalPhase>(isOpen ? "open" : "closed");
   const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
@@ -119,6 +98,37 @@ export function Modal({
     }
   }
 
+  // When phase transitions to "closed", run the cleanup (focus restore, scroll lock release, stack pop).
+  // This useLayoutEffect runs after the closing phase has completed its EXIT_MS timeout.
+  useLayoutEffect(() => {
+    if (phase !== "closed") return;
+    if (prevPhaseRef.current !== "closing" && prevPhaseRef.current !== "open") return;
+
+    // Unregister from shared overlay stack
+    unregisterOverlay(overlayIdRef.current);
+
+    // Release scroll lock
+    if (scrollLockTokenRef.current) {
+      releaseScrollLock(scrollLockTokenRef.current);
+      scrollLockTokenRef.current = null;
+    }
+
+    // Restore focus to the element that triggered the modal
+    if (previousActiveElement.current && previousActiveElement.current.isConnected) {
+      previousActiveElement.current.focus();
+    }
+    previousActiveElement.current = null;
+    overlayIdRef.current = -1;
+  }, [phase]);
+
+  // Track previous phase to know when we transition from closing -> closed
+  const prevPhaseRef = useRef<ModalPhase>("closed");
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability
+    prevPhaseRef.current = phase;
+  }, [phase]);
+
+  // Handle the exit transition timer
   useEffect(() => {
     if (phase !== "closing") return;
     exitTimer.current = window.setTimeout(() => setPhase(phaseAfterExit()), EXIT_MS);
@@ -130,22 +140,18 @@ export function Modal({
     onCloseRef.current();
   }, []);
 
-  const isTopmostModal = useCallback(() => {
-    return modalStack.length > 0 && modalStack[modalStack.length - 1].id === modalIdRef.current;
-  }, []);
-
+  // Mount: register with shared overlay stack, acquire scroll lock, focus first element
+  // Unmount (handled by phase="closed" cleanup effect): unregister, release scroll lock, restore focus
   useLayoutEffect(() => {
     if (!isOpen) return;
 
-    modalIdRef.current = ++modalIdCounter;
-    const entry: ModalStackEntry = {
-      id: modalIdRef.current,
+    overlayIdRef.current = registerOverlay({
       closeOnEscape: closeOnEscapeRef.current,
       preventCloseWhileBusy: preventCloseWhileBusyRef.current,
       handleClose,
       panelRef,
-    };
-    modalStack.push(entry);
+      isDialogFrame: false,
+    });
 
     previousActiveElement.current = document.activeElement as HTMLElement;
     scrollLockTokenRef.current = acquireScrollLock();
@@ -159,31 +165,14 @@ export function Modal({
         panel.focus();
       }
     }
-
-    return () => {
-      const idx = modalStack.findIndex((e) => e.id === modalIdRef.current);
-      if (idx !== -1) {
-        modalStack.splice(idx, 1);
-      }
-      if (scrollLockTokenRef.current) {
-        releaseScrollLock(scrollLockTokenRef.current);
-        scrollLockTokenRef.current = null;
-      }
-
-      if (previousActiveElement.current && previousActiveElement.current.isConnected) {
-        previousActiveElement.current.focus();
-      }
-      previousActiveElement.current = null;
-      modalIdRef.current = -1;
-    };
   }, [isOpen, handleClose]);
 
+  // Keyboard and focusin handlers - only active when modal is interactive (open phase) and topmost
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isInteractivePhase(phase)) return;
+    if (!isTopmostOverlay(overlayIdRef.current)) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isTopmostModal()) return;
-
       if (event.key === "Escape" && closeOnEscapeRef.current) {
         if (preventCloseWhileBusyRef.current) return;
         handleClose();
@@ -191,22 +180,12 @@ export function Modal({
       }
 
       if (panelRef.current) {
-        trapFocus(panelRef.current, event);
+        handleTabTrap(panelRef, event);
       }
     };
 
     const handleFocusIn = (event: FocusEvent) => {
-      if (!isTopmostModal()) return;
-      const target = event.target as HTMLElement;
-      if (panelRef.current && !panelRef.current.contains(target)) {
-        event.preventDefault();
-        const focusable = getFocusableElements(panelRef.current);
-        if (focusable.length > 0) {
-          focusable[0].focus();
-        } else {
-          panelRef.current.focus();
-        }
-      }
+      handleFocusContainment(panelRef, event);
     };
 
     document.addEventListener("keydown", handleKeyDown);
@@ -215,7 +194,7 @@ export function Modal({
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("focusin", handleFocusIn, true);
     };
-  }, [isOpen, isTopmostModal, handleClose]);
+  }, [phase, handleClose]);
 
   const handleBackdropClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {

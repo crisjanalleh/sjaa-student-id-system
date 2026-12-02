@@ -77,3 +77,88 @@ export function releaseScrollLock(token: symbol) {
     scrollLockState = null;
   }
 }
+
+// ============================================================================
+// Shared modal stack management for Modal and DialogFrame
+// ============================================================================
+
+export interface OverlayStackEntry {
+  id: number;
+  closeOnEscape: boolean;
+  preventCloseWhileBusy: boolean;
+  handleClose: () => void;
+  panelRef: React.RefObject<HTMLElement | null>;
+  isDialogFrame: boolean;
+}
+
+const overlayStack: OverlayStackEntry[] = [];
+let overlayIdCounter = 0;
+
+export function registerOverlay(entry: Omit<OverlayStackEntry, "id">): number {
+  const id = ++overlayIdCounter;
+  overlayStack.push({ ...entry, id });
+  return id;
+}
+
+export function unregisterOverlay(id: number): void {
+  const idx = overlayStack.findIndex((e) => e.id === id);
+  if (idx !== -1) {
+    overlayStack.splice(idx, 1);
+  }
+}
+
+export function getTopmostOverlay(): OverlayStackEntry | null {
+  return overlayStack.length > 0 ? overlayStack[overlayStack.length - 1] : null;
+}
+
+export function isTopmostOverlay(id: number): boolean {
+  return overlayStack.length > 0 && overlayStack[overlayStack.length - 1].id === id;
+}
+
+/**
+ * Shared focus trap handler for Tab key.
+ * Call this from keydown handlers when the overlay is interactive and topmost.
+ */
+export function handleTabTrap(panelRef: React.RefObject<HTMLElement | null>, event: KeyboardEvent): boolean {
+  if (event.key !== "Tab" || !panelRef.current) return false;
+  const focusable = getFocusableElements(panelRef.current);
+  if (focusable.length === 0) return false;
+  const activeIndex = focusable.indexOf(document.activeElement as HTMLElement);
+  const decision = resolveTabWrap({ activeIndex, count: focusable.length, shiftKey: event.shiftKey });
+  if (decision.wrap) {
+    event.preventDefault();
+    focusable[decision.targetIndex].focus();
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Shared focusin handler to contain focus within the topmost overlay.
+ * Call this from a focusin event listener (with capture: true) when the overlay is interactive and topmost.
+ */
+export function handleFocusContainment(
+  panelRef: React.RefObject<HTMLElement | null>,
+  event: FocusEvent
+): boolean {
+  const target = event.target as HTMLElement;
+  if (panelRef.current && !panelRef.current.contains(target)) {
+    event.preventDefault();
+    const focusable = getFocusableElements(panelRef.current);
+    if (focusable.length > 0) {
+      focusable[0].focus();
+    } else {
+      panelRef.current.focus();
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Resolve Tab wrap decision - re-exported from modal-logic for shared use.
+ */
+import { resolveTabWrap, type TabWrapDecision } from "./modal-logic";
+
+export { resolveTabWrap };
+export type { TabWrapDecision } from "./modal-logic";

@@ -6,7 +6,7 @@ export type ModalPhase = "open" | "closing" | "closed";
 /** Duration of the exit transition, kept in sync with --motion-medium in globals.css. */
 export const EXIT_MS = 190;
 
-export type TabWrap =
+export type TabWrapDecision =
   | { wrap: true; targetIndex: number }
   | { wrap: false };
 
@@ -18,7 +18,7 @@ export function resolveTabWrap(params: {
   activeIndex: number;
   count: number;
   shiftKey: boolean;
-}): TabWrap {
+}): TabWrapDecision {
   const { activeIndex, count, shiftKey } = params;
   if (count <= 0) return { wrap: false };
   if (shiftKey && activeIndex <= 0) return { wrap: true, targetIndex: count - 1 };

@@ -42,7 +42,7 @@
 - Use semantic tokens; no hardcoded theme colors in components.
 
 ### Environment & credential safety (stage-wide, non-negotiable)
-- The provided admin credentials (`admin_monmon` / `adminpassword`) are for LOCAL browser UI testing only. Use them solely to sign in to the intended local dev environment.
+- Use the local administrator test credentials supplied securely by the repository owner at test time. Never store credentials in tracked files.
 - STRICTLY PROHIBITED across all stages: changing/resetting the admin password; creating/deleting/modifying admin accounts; modifying authentication/authorization/session logic; changing DB credentials or app secrets; modifying production data or connecting to a production DB.
 - Before any browser QA, VERIFY `DATABASE_URL` points to the intended LOCAL development database; record the host/db name (do not print secrets). If it does not, STOP and report.
 - If authentication fails during QA, STOP; investigate and report the exact cause. Do NOT fix by changing admin credentials or auth data.
@@ -95,7 +95,7 @@
 
 ### Stage 7 — Full regression + visual QA
 - Run `lint`, `typecheck`, `build`, all applicable unit tests (incl. `test:modal`), and DB-backed tests against isolated `*_test` DB only.
-- **Browser visual QA:** first VERIFY `DATABASE_URL` targets the intended LOCAL dev DB (record host/db, no secrets); if not, STOP and report. Then use the non-migrating dev command `npm run dev:local` (NOT `npm run dev`, which runs the migration runner). Do NOT run migrations or change schemas. Use the live browser preview already running inside the IDE; sign in with the provided admin credentials (username `admin_monmon`, password `adminpassword`). If login fails, STOP and report the exact cause — do not alter credentials/auth data. Record which routes/states were actually inspected in the running app.
+- **Browser visual QA:** first VERIFY `DATABASE_URL` targets the intended LOCAL dev DB (record host/db, no secrets); if not, STOP and report. Then use the non-migrating dev command `npm run dev:local` (NOT `npm run dev`, which runs the migration runner). Do NOT run migrations or change schemas. Use the live browser preview already running inside the IDE; sign in with the local administrator test credentials supplied securely by the repository owner. If login fails, STOP and report the exact cause — do not alter credentials/auth data. Record which routes/states were actually inspected in the running app.
 - **`test:batch-integration` comparison (do NOT pre-classify as harmless):**
   1. Rerun the exact Step 0 command (`npm run test:batch-integration`) after implementation.
   2. Compare full output, isolated `_test` DB name, and server `VERSION()` against the Step 0 baseline bundle.

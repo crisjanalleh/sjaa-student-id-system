@@ -6,13 +6,17 @@ import {
   releaseScrollLock,
   getFocusableElements,
   prefersReducedMotion,
+  registerOverlay,
+  unregisterOverlay,
+  isTopmostOverlay,
+  handleTabTrap,
+  handleFocusContainment,
 } from "./modal-runtime";
 import {
   EXIT_MS,
   isInteractivePhase,
   nextPhaseOnClose,
   phaseAfterExit,
-  resolveTabWrap,
   type ModalPhase,
 } from "./modal-logic";
 
@@ -45,12 +49,17 @@ export default function DialogFrame({
   const panelRef = useRef<HTMLDivElement>(null);
   const previousActiveElement = useRef<HTMLElement | null>(null);
   const scrollLockTokenRef = useRef<symbol | null>(null);
+  const overlayIdRef = useRef<number>(-1);
   const exitTimer = useRef(0);
   const onCloseRef = useRef(onClose);
+  const closeOnEscapeRef = useRef(closeOnEscape);
+  const closeOnBackdropRef = useRef(closeOnBackdrop);
 
   useLayoutEffect(() => {
     onCloseRef.current = onClose;
-  }, [onClose]);
+    closeOnEscapeRef.current = closeOnEscape;
+    closeOnBackdropRef.current = closeOnBackdrop;
+  }, [onClose, closeOnEscape, closeOnBackdrop]);
 
   // Ref-free so it can be handed to the render-prop without tripping the
   // "cannot access refs during render" rule. The actual onClose call happens
@@ -59,30 +68,36 @@ export default function DialogFrame({
     setPhase((current) => (current === "open" ? nextPhaseOnClose(prefersReducedMotion()) : current));
   }, []);
 
-  // Mount: scroll lock + initial focus. Unmount: release lock + restore focus.
+  // When phase transitions to "closed", run the cleanup (focus restore, scroll lock release, stack pop).
   useLayoutEffect(() => {
-    previousActiveElement.current = document.activeElement as HTMLElement;
-    scrollLockTokenRef.current = acquireScrollLock();
-    const panel = panelRef.current;
-    if (panel) {
-      const focusable = getFocusableElements(panel);
-      if (focusable.length > 0) focusable[0].focus();
-      else panel.focus();
-    }
-    return () => {
-      if (scrollLockTokenRef.current) {
-        releaseScrollLock(scrollLockTokenRef.current);
-        scrollLockTokenRef.current = null;
-      }
-      if (previousActiveElement.current && previousActiveElement.current.isConnected) {
-        previousActiveElement.current.focus();
-      }
-      previousActiveElement.current = null;
-    };
-  }, []);
+    if (phase !== "closed") return;
+    if (prevPhaseRef.current !== "closing" && prevPhaseRef.current !== "open") return;
 
-  // Drive the exit transition, then finalize the close exactly once. Reading
-  // onCloseRef here (an effect) is allowed; requestClose stays ref-free.
+    // Unregister from shared overlay stack
+    unregisterOverlay(overlayIdRef.current);
+
+    // Release scroll lock
+    if (scrollLockTokenRef.current) {
+      releaseScrollLock(scrollLockTokenRef.current);
+      scrollLockTokenRef.current = null;
+    }
+
+    // Restore focus to the element that triggered the dialog
+    if (previousActiveElement.current && previousActiveElement.current.isConnected) {
+      previousActiveElement.current.focus();
+    }
+    previousActiveElement.current = null;
+    overlayIdRef.current = -1;
+  }, [phase]);
+
+  // Track previous phase to know when we transition from closing -> closed
+  const prevPhaseRef = useRef<ModalPhase>("closed");
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability
+    prevPhaseRef.current = phase;
+  }, [phase]);
+
+  // Drive the exit transition, then finalize the close exactly once.
   useEffect(() => {
     if (phase === "open") return;
     if (phase === "closing") {
@@ -92,29 +107,63 @@ export default function DialogFrame({
     onCloseRef.current?.();
   }, [phase]);
 
-  // Keyboard: focus trap + optional Escape.
+  // Mount: register with shared overlay stack, acquire scroll lock, initial focus
+  useLayoutEffect(() => {
+    overlayIdRef.current = registerOverlay({
+      closeOnEscape: closeOnEscapeRef.current,
+      preventCloseWhileBusy: false,
+      handleClose: requestClose,
+      panelRef,
+      isDialogFrame: true,
+    });
+
+    previousActiveElement.current = document.activeElement as HTMLElement;
+    scrollLockTokenRef.current = acquireScrollLock();
+
+    const panel = panelRef.current;
+    if (panel) {
+      const focusable = getFocusableElements(panel);
+      if (focusable.length > 0) focusable[0].focus();
+      else panel.focus();
+    }
+  }, [requestClose]);
+
+  // Keyboard and focusin handlers - only active when dialog is interactive (open phase) and topmost
   useEffect(() => {
+    if (!isInteractivePhase(phase)) return;
+    if (!isTopmostOverlay(overlayIdRef.current)) return;
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isInteractivePhase(phase)) return;
-      if (event.key === "Escape" && closeOnEscape) {
+      if (event.key === "Escape" && closeOnEscapeRef.current) {
         event.preventDefault();
         requestClose();
         return;
       }
-      if (event.key === "Tab" && panelRef.current) {
-        const focusable = getFocusableElements(panelRef.current);
-        if (focusable.length === 0) return;
-        const activeIndex = focusable.indexOf(document.activeElement as HTMLElement);
-        const decision = resolveTabWrap({ activeIndex, count: focusable.length, shiftKey: event.shiftKey });
-        if (decision.wrap) {
-          event.preventDefault();
-          focusable[decision.targetIndex].focus();
-        }
+
+      if (panelRef.current) {
+        handleTabTrap(panelRef, event);
       }
     };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      handleFocusContainment(panelRef, event);
+    };
+
     document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [phase, closeOnEscape, requestClose]);
+    document.addEventListener("focusin", handleFocusIn, true);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("focusin", handleFocusIn, true);
+    };
+  }, [phase, requestClose]);
+
+  // Handler for backdrop click - avoids accessing ref during render
+  const handleBackdropClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!closeOnBackdropRef.current) return;
+    if (event.target === event.currentTarget) {
+      requestClose();
+    }
+  }, [requestClose]);
 
   if (phase === "closed") return null;
 
@@ -126,13 +175,7 @@ export default function DialogFrame({
       data-phase={phase}
       inert={!interactive}
       aria-hidden={!interactive || undefined}
-      onClick={
-        closeOnBackdrop
-          ? (event) => {
-              if (event.target === event.currentTarget) requestClose();
-            }
-          : undefined
-      }
+      onClick={closeOnBackdrop ? handleBackdropClick : undefined}
     >
       <div
         ref={panelRef}

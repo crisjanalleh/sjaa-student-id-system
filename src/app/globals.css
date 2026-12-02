@@ -260,6 +260,10 @@ html[data-contrast="high"][data-theme="twilight"] {
     --line-strong: #e5e7eb;
     --field-bg: #000000;
     --academic-blue: #8cc4ff;
+    --action-primary: #2b5f99;
+    --action-primary-hover: #234f80;
+    --selection-soft: #0b2a4a;
+    --surface-subtle: #0a0f16;
     --danger: #ffb4b4;
     --success: #86efac;
   }

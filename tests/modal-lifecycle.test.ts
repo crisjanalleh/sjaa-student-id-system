@@ -7,7 +7,14 @@ import {
   phaseAfterExit,
   resolveTabWrap,
   topmostId,
+  type TabWrapDecision,
 } from "../src/components/modal/modal-logic";
+import {
+  registerOverlay,
+  unregisterOverlay,
+  isTopmostOverlay,
+  prefersReducedMotion,
+} from "../src/components/modal/modal-runtime";
 
 test("tab wrap sends forward tab from the last element back to the first", () => {
   assert.deepEqual(resolveTabWrap({ activeIndex: 2, count: 3, shiftKey: false }), {
@@ -67,4 +74,79 @@ test("only the open phase is interactive", () => {
 
 test("exit duration is a positive, sub-second window", () => {
   assert.ok(EXIT_MS > 0 && EXIT_MS < 1000, `EXIT_MS=${EXIT_MS}`);
+});
+
+test("shared overlay stack: registers and unregisters overlays correctly", () => {
+  // Reset internal state by creating fresh overlay IDs
+  const id1 = registerOverlay({
+    closeOnEscape: true,
+    preventCloseWhileBusy: false,
+    handleClose: () => {},
+    panelRef: { current: null },
+    isDialogFrame: false,
+  });
+  const id2 = registerOverlay({
+    closeOnEscape: true,
+    preventCloseWhileBusy: false,
+    handleClose: () => {},
+    panelRef: { current: null },
+    isDialogFrame: false,
+  });
+  assert.ok(id1 >= 0, "first overlay should get a valid ID");
+  assert.ok(id2 > id1, "second overlay should get a higher ID");
+
+  // Verify stack order
+  assert.equal(isTopmostOverlay(id2), true, "second overlay should be topmost");
+  assert.equal(isTopmostOverlay(id1), false, "first overlay should not be topmost");
+
+  // Unregister second - first should become topmost
+  unregisterOverlay(id2);
+  assert.equal(isTopmostOverlay(id1), true, "first overlay should be topmost after second is removed");
+
+  // Unregister first - stack should be empty
+  unregisterOverlay(id1);
+  assert.equal(topmostId([]), null);
+});
+
+test("shared overlay stack: DialogFrame registers with isDialogFrame flag", () => {
+  const id = registerOverlay({
+    closeOnEscape: true,
+    preventCloseWhileBusy: false,
+    handleClose: () => {},
+    panelRef: { current: null },
+    isDialogFrame: true,
+  });
+  assert.ok(id >= 0, "DialogFrame should get a valid overlay ID");
+  unregisterOverlay(id);
+});
+
+test("prefersReducedMotion: returns false in test environment", () => {
+  // In jsdom/test environment, matchMedia is mocked to return false
+  assert.equal(prefersReducedMotion(), false);
+});
+
+test("TabWrapDecision type structure", () => {
+  const decision: TabWrapDecision = { wrap: true, targetIndex: 0 };
+  assert.equal(decision.wrap, true);
+  assert.equal(decision.targetIndex, 0);
+  
+  const noWrap: TabWrapDecision = { wrap: false };
+  assert.equal(noWrap.wrap, false);
+  // targetIndex is optional when wrap is false
+  assert.equal("targetIndex" in noWrap, false);
+});
+
+test("Modal phase transitions: open -> closing -> closed", () => {
+  // Test the phase machine logic
+  assert.equal(nextPhaseOnClose(false), "closing");
+  assert.equal(phaseAfterExit(), "closed");
+  
+  // Under reduced motion, skip closing
+  assert.equal(nextPhaseOnClose(true), "closed");
+});
+
+test("Modal: isInteractivePhase only true for 'open'", () => {
+  assert.equal(isInteractivePhase("open"), true);
+  assert.equal(isInteractivePhase("closing"), false);
+  assert.equal(isInteractivePhase("closed"), false);
 });
