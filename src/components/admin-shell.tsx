@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { LiveSyncContext } from "@/components/live-sync";
 import { SCHOOL } from "@/lib/config";
 import DisplayPreferences from "@/components/display-preferences";
@@ -32,8 +32,9 @@ import SjaaLogo from "@/components/sjaa-logo";
 import ManilaClock from "@/components/manila-clock";
 import PrintProgressDock from "@/components/print-progress/print-progress-dock";
 import { Modal } from "@/components/modal";
-import { readJsonResponse } from "@/lib/client-response";
+import { readJsonResponseStrict } from "@/lib/client-response";
 import { createUnreadRevision } from "@/lib/unread-revision";
+import { parseMarkSeenResponse, parseUnreadCountsPayload, unreadCountsEqual, type UnreadResponseBody } from "@/lib/unread-counts";
 import type { UnreadCounts, UnreadSection } from "@/lib/unread";
 import { applySavedTheme } from "@/lib/preferences";
 
@@ -107,8 +108,16 @@ export default function AdminShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [unread, setUnread] = useState<UnreadCounts>(initialUnread);
+  const unreadRef = useRef(unread);
   const [unreadRevision] = useState(createUnreadRevision);
+  const refreshingRef = useRef(false);
   const activeSection = NAV.find((item) => item.unread && pathname.startsWith(item.href))?.unread ?? null;
+
+  const applyUnread = useCallback((next: UnreadCounts) => {
+    if (unreadCountsEqual(unreadRef.current, next)) return;
+    unreadRef.current = next;
+    setUnread(next);
+  }, []);
 
   useEffect(() => {
     applySavedTheme();
@@ -136,9 +145,22 @@ export default function AdminShell({
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [drawerOpen]);
 
-  // Entering a section marks it read (its list was just rendered). Arrivals after that raise the
-  // badge and the page's "new" chip until the admin views them or reopens the section.
-  const markSeen = useCallback(
+  // Data-only reload: re-renders server components but never advances a seen
+  // marker. Coalesces concurrent callers into a single in-flight refresh.
+  const refreshData = useCallback(() => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    try {
+      router.refresh();
+    } finally {
+      refreshingRef.current = false;
+    }
+  }, [router]);
+
+  // The single mark-seen path. The unread counts are replaced only after the
+  // server confirms success with a complete, valid payload; any failure throws
+  // so callers can surface it and the counts are retained.
+  const markSectionSeen = useCallback(
     async (section: UnreadSection) => {
       const revision = unreadRevision.begin();
       const response = await fetch("/api/admin/unread", {
@@ -146,88 +168,106 @@ export default function AdminShell({
         headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
         body: JSON.stringify({ section }),
       });
-      const data = await readJsonResponse<{ ok?: boolean; counts?: UnreadCounts }>(
+      const body = await readJsonResponseStrict<UnreadResponseBody>(
         response,
         "The unread-count request returned an invalid response",
       );
-      if (response.ok && data.counts && unreadRevision.finish(revision)) {
-        setUnread(data.counts);
-      }
+      const result = parseMarkSeenResponse(response.ok, body);
+      if (!result.ok) throw new Error(result.error);
+      if (unreadRevision.finish(revision)) applyUnread(result.counts);
     },
-    [csrfToken, unreadRevision],
+    [applyUnread, csrfToken, unreadRevision],
   );
 
-  const viewNew = useCallback(
-    async (section: UnreadSection) => {
-      try {
-        await markSeen(section);
-        router.refresh();
-      } catch {
-        /* offline: keep the indicator so it can be retried */
-      }
-    },
-    [markSeen, router],
-  );
-
+  // Entering a section marks it read (its list was just rendered). Arrivals after
+  // that raise the badge and the page's "new" chip until the admin views them or
+  // reopens the section. A failed auto-mark is intentionally silent: the badge
+  // simply stays until the next visit or an explicit Refresh.
   useEffect(() => {
     if (!activeSection) return;
     const section = activeSection;
     void (async () => {
       try {
-        await markSeen(section);
+        await markSectionSeen(section);
       } catch {
-        /* offline: the badge simply stays until the next visit */
+        /* offline or rejected: the badge stays until the next visit */
       }
     })();
-  }, [activeSection, markSeen]);
+  }, [activeSection, markSectionSeen]);
 
-  // Light polling that backs off on errors and idles while the tab is hidden.
+  // Single-flight unread polling. Each tick claims a unique request sequence, so
+  // an older response that resolves late can never overwrite a newer poll or a
+  // mark-seen mutation. Idles while the tab is hidden, refreshes once on
+  // visibility, backs off on errors, and aborts in-flight work on unmount.
   useEffect(() => {
     let stopped = false;
     let timer = 0;
     let failures = 0;
+    let controller: AbortController | null = null;
+
     async function tick() {
-      if (stopped) return;
-      if (document.visibilityState === "visible") {
-        const revision = unreadRevision.snapshot();
-        try {
-          const response = await fetch("/api/admin/unread", { cache: "no-store", headers: { "x-sjaa-passive": "1" } });
-          if (response.status === 401) {
-            stopped = true;
-            window.location.assign("/admin/login");
-            return;
-          }
-          const data = await readJsonResponse<{ ok?: boolean; counts?: UnreadCounts }>(
-            response,
-            "The unread-count request returned an invalid response",
-          );
-          if (response.ok && data.counts && !stopped && unreadRevision.isCurrent(revision)) {
-            failures = 0;
-            setUnread((prev) =>
-              UNREAD_KEYS.every((key) => prev[key] === data.counts![key]) ? prev : data.counts!,
-            );
-          } else failures++;
-        } catch {
-          failures++;
+      if (stopped || controller) return;
+      if (document.visibilityState !== "visible") return;
+      const revision = unreadRevision.begin();
+      controller = new AbortController();
+      const requestController = controller;
+      try {
+        const response = await fetch("/api/admin/unread", {
+          cache: "no-store",
+          headers: { "x-sjaa-passive": "1" },
+          signal: requestController.signal,
+        });
+        if (response.status === 401) {
+          stopped = true;
+          window.location.assign("/admin/login");
+          return;
         }
+        const body = await readJsonResponseStrict<UnreadResponseBody>(
+          response,
+          "The unread-count request returned an invalid response",
+        );
+        const result = parseUnreadCountsPayload(body);
+        if (!result.ok) throw new Error(result.error);
+        if (!stopped && unreadRevision.isCurrent(revision)) {
+          failures = 0;
+          applyUnread(result.counts);
+        }
+      } catch {
+        if (!stopped) failures++;
+      } finally {
+        if (controller === requestController) controller = null;
       }
-      if (!stopped) timer = window.setTimeout(tick, Math.min(30_000, UNREAD_POLL_MS * 2 ** Math.min(failures, 3)));
     }
-    timer = window.setTimeout(tick, UNREAD_POLL_MS);
+
+    function schedule() {
+      if (stopped) return;
+      const delay = Math.min(30_000, UNREAD_POLL_MS * 2 ** Math.min(failures, 3));
+      timer = window.setTimeout(() => {
+        void tick().finally(schedule);
+      }, delay);
+    }
+
     const onVisible = () => {
-      if (document.visibilityState === "visible") {
-        window.clearTimeout(timer);
-        void tick();
-      }
+      if (document.visibilityState !== "visible" || stopped) return;
+      window.clearTimeout(timer);
+      if (controller) return; // a request is already in flight; it will reschedule
+      void tick().finally(schedule);
     };
+
+    schedule();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       stopped = true;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      controller?.abort();
     };
-  }, [unreadRevision]);
-  const liveSync = useMemo(() => ({ unread, viewNew }), [unread, viewNew]);
+  }, [applyUnread, unreadRevision]);
+
+  const liveSync = useMemo(
+    () => ({ unread, markSectionSeen, refreshData }),
+    [unread, markSectionSeen, refreshData],
+  );
   const totalUnread = UNREAD_KEYS.reduce((sum, key) => sum + unread[key], 0);
 
   async function logout() {

@@ -23,5 +23,7 @@ export async function POST(req: Request) {
   const body = await readJsonObjectBounded(req, 1024).catch(() => null);
   if (!body || !isUnreadSection(body.section)) return json(400, { ok: false, error: "Unknown section." });
   await markSectionSeen(ctx.admin.id, body.section);
+  // getUnreadCounts always recomputes against the database, so this response
+  // reflects the just-written seen marker and never a pre-mark snapshot.
   return json(200, { ok: true, counts: await getUnreadCounts(ctx.admin.id) });
 }

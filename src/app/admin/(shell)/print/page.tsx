@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import CountIndicator from "@/components/live-sync";
 import { CalendarClock, ChevronRight, Printer } from "lucide-react";
 import SortIcon from "@/components/sort-icon";
@@ -6,12 +6,13 @@ import QuickTip from "@/components/quick-tip";
 import Link from "next/link";
 import { db } from "@/db";
 import { applicationListColumns } from "@/db/columns";
-import { academicTerms, adminUsers, printBatchItems, printBatches, studentApplications, studentTermValidations, type CardValidationSnapshot } from "@/db/schema";
+import { academicTerms, adminUsers, printBatches, studentApplications, studentTermValidations, type CardValidationSnapshot } from "@/db/schema";
 import { getAdminContext } from "@/lib/auth";
 import { formatDateTime, fullName } from "@/lib/format";
 import { getTemplateConfig, normalizeTemplateSnapshot, templateSnapshot } from "@/lib/template";
 import { ADMIN_PAGE_SIZE } from "@/lib/admin-pagination";
 import { buildPrintQueryHref, clampPage, parsePositivePage } from "@/lib/print-pagination";
+import { readyToPrintBaseWhere } from "@/lib/unread";
 import PrintSelect from "./print-select";
 import BatchProgressCell from "./batch-progress-cell";
 import BatchRow from "./batch-row";
@@ -42,18 +43,17 @@ export default async function PrintSelectPage({
   const sortDir = rawSortDir === "desc" ? "desc" : "asc";
   const requestedPage = parsePositivePage(rawPage);
   const requestedBatchPage = parsePositivePage(rawBatchPage);
-  const notAlreadyBatched = notExists(
-    db
-      .select({ id: printBatchItems.id })
-      .from(printBatchItems)
-      .where(eq(printBatchItems.applicationId, studentApplications.id)),
-  );
+  // Shared with the Batch Print unread query so the badge count and the
+  // Ready to Print list always use the same eligibility predicate. The page
+  // lists every approved, unbatched application; the unread query adds the
+  // "newly approved after the marker" timestamp rule on top of this.
+  const readyToPrint = readyToPrintBaseWhere();
 
   const [[{ totalApproved }], [{ totalBatches }], templateRow] = await Promise.all([
     db
       .select({ totalApproved: sql<number>`count(*)` })
       .from(studentApplications)
-      .where(and(eq(studentApplications.status, "approved"), isNull(studentApplications.deletedAt), notAlreadyBatched)),
+      .where(readyToPrint),
     db.select({ totalBatches: sql<number>`count(*)` }).from(printBatches),
     getTemplateConfig(),
   ]);
@@ -86,7 +86,7 @@ export default async function PrintSelectPage({
     db
       .select(applicationListColumns)
       .from(studentApplications)
-      .where(and(eq(studentApplications.status, "approved"), isNull(studentApplications.deletedAt), notAlreadyBatched))
+      .where(readyToPrint)
       .orderBy(dateOrder === "oldest" ? asc(studentApplications.approvedAt) : desc(studentApplications.approvedAt), desc(studentApplications.id))
       .limit(PAGE_SIZE)
       .offset(pagePagination.offset),

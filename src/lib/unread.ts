@@ -1,10 +1,11 @@
-import { and, count, eq, gt, isNull, ne, or, sql } from "drizzle-orm";
+import { and, count, eq, gt, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   adminSectionSeen,
   applicationAccessTokens,
   auditLogs,
   notificationLogs,
+  printBatchItems,
   studentApplications,
 } from "@/db/schema";
 
@@ -38,47 +39,85 @@ export function isUnreadSection(value: unknown): value is UnreadSection {
   return typeof value === "string" && (UNREAD_SECTIONS as readonly string[]).includes(value);
 }
 
-// Many open tabs (and bulk intake bursts) poll at once; share one computation per admin for a moment.
-const CACHE_MS = 3_000;
-const cache = new Map<number, { at: number; value: Promise<UnreadCounts> }>();
+// Base eligibility for the Batch Print "Ready to Print" list: approved,
+// active, and not yet attached to a print batch. Shared by the Batch Print page
+// and the unread query so the two predicates cannot drift apart.
+export function readyToPrintBaseWhere() {
+  return and(
+    isNull(studentApplications.deletedAt),
+    eq(studentApplications.status, "approved"),
+    notExists(
+      db
+        .select({ id: printBatchItems.id })
+        .from(printBatchItems)
+        .where(eq(printBatchItems.applicationId, studentApplications.id)),
+    ),
+  );
+}
 
-async function compute(adminId: number): Promise<UnreadCounts> {
+// Batch Print unread: base eligibility plus the newly-approved-after-marker rule.
+export function readyToPrintWhere(seenAt: Date) {
+  return and(readyToPrintBaseWhere(), gt(studentApplications.reviewedAt, seenAt));
+}
+
+// The page lists every access-token row (including revoked/expired ones), so the
+// unread count uses the same unfiltered rule: tokens created after the marker.
+export function qrUnreadWhere(seenAt: Date) {
+  return gt(applicationAccessTokens.createdAt, seenAt);
+}
+
+// "New" notifications are newly created rows only; delivery-status and
+// acknowledgement updates to older rows are surfaced by the log's sync poll,
+// not by the unread badge.
+export function notificationsUnreadWhere(seenAt: Date) {
+  return gt(notificationLogs.createdAt, seenAt);
+}
+
+// Your own actions are never "new" to you.
+export function auditUnreadWhere(adminId: number, seenAt: Date) {
+  return and(
+    gt(auditLogs.createdAt, seenAt),
+    or(isNull(auditLogs.adminUserId), ne(auditLogs.adminUserId, adminId)),
+  );
+}
+
+export function applicationsUnreadWhere(seenAt: Date) {
+  return and(isNull(studentApplications.deletedAt), gt(studentApplications.createdAt, seenAt));
+}
+
+// Read the per-admin seen markers, creating any missing section from "now" so
+// first-time admins start from the current moment rather than the whole
+// history. The marker uses the same Node clock as the application/audit/
+// notification record timestamps, keeping comparisons on a single clock.
+async function readSeenMarkers(adminId: number): Promise<Map<UnreadSection, Date>> {
   await ensureTable();
-  const now = new Date();
   let rows = await db.select().from(adminSectionSeen).where(eq(adminSectionSeen.adminUserId, adminId));
   const missing = UNREAD_SECTIONS.filter((section) => !rows.some((row) => row.section === section));
   if (missing.length) {
-    // First visit: start from "now" so a new admin isn't shown the whole history as unread.
+    const now = new Date();
     await db
       .insert(adminSectionSeen)
       .values(missing.map((section) => ({ adminUserId: adminId, section, seenAt: now })))
       .onDuplicateKeyUpdate({ set: { adminUserId: sql`admin_user_id` } });
     rows = await db.select().from(adminSectionSeen).where(eq(adminSectionSeen.adminUserId, adminId));
   }
-  const seen = (section: UnreadSection) => rows.find((row) => row.section === section)?.seenAt ?? now;
-  const n = (result: { n: number }[]) => Number(result[0]?.n ?? 0);
+  const bySection = new Map<UnreadSection, Date>();
+  for (const section of UNREAD_SECTIONS) {
+    const row = rows.find((candidate) => candidate.section === section);
+    if (row) bySection.set(section, row.seenAt);
+  }
+  return bySection;
+}
 
+async function compute(adminId: number): Promise<UnreadCounts> {
+  const seen = await readSeenMarkers(adminId);
+  const n = (result: { n: number }[]) => Number(result[0]?.n ?? 0);
   const [applications, print, qr, notifications, audit] = await Promise.all([
-    db.select({ n: count() }).from(studentApplications).where(
-      and(isNull(studentApplications.deletedAt), gt(studentApplications.createdAt, seen("applications"))),
-    ),
-    // Only applications newly approved and still waiting for a batch are "ready to print".
-    db.select({ n: count() }).from(studentApplications).where(
-      and(
-        isNull(studentApplications.deletedAt),
-        eq(studentApplications.status, "approved"),
-        gt(studentApplications.reviewedAt, seen("print")),
-      ),
-    ),
-    db.select({ n: count() }).from(applicationAccessTokens).where(gt(applicationAccessTokens.createdAt, seen("qr"))),
-    db.select({ n: count() }).from(notificationLogs).where(gt(notificationLogs.createdAt, seen("notifications"))),
-    // Your own actions are never "new" to you.
-    db.select({ n: count() }).from(auditLogs).where(
-      and(
-        gt(auditLogs.createdAt, seen("audit")),
-        or(isNull(auditLogs.adminUserId), ne(auditLogs.adminUserId, adminId)),
-      ),
-    ),
+    db.select({ n: count() }).from(studentApplications).where(applicationsUnreadWhere(seen.get("applications")!)),
+    db.select({ n: count() }).from(studentApplications).where(readyToPrintWhere(seen.get("print")!)),
+    db.select({ n: count() }).from(applicationAccessTokens).where(qrUnreadWhere(seen.get("qr")!)),
+    db.select({ n: count() }).from(notificationLogs).where(notificationsUnreadWhere(seen.get("notifications")!)),
+    db.select({ n: count() }).from(auditLogs).where(auditUnreadWhere(adminId, seen.get("audit")!)),
   ]);
   return {
     applications: n(applications),
@@ -89,24 +128,24 @@ async function compute(adminId: number): Promise<UnreadCounts> {
   };
 }
 
+// Each call runs the aggregate queries against the database — the source of
+// truth. The previous process-local 3s cache could hand a pre-mark snapshot to
+// a later caller (and could not be invalidated across instances), so it was
+// removed rather than made "more correct". The five count queries are cheap and
+// the admin shell polls at a low frequency with backoff.
 export function getUnreadCounts(adminId: number): Promise<UnreadCounts> {
-  const hit = cache.get(adminId);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
-  const value = compute(adminId);
-  cache.set(adminId, { at: Date.now(), value });
-  value.catch(() => cache.delete(adminId));
-  if (cache.size > 200) {
-    for (const [key, entry] of cache) if (Date.now() - entry.at > CACHE_MS) cache.delete(key);
-  }
-  return value;
+  return compute(adminId);
 }
 
 export async function markSectionSeen(adminId: number, section: UnreadSection) {
   await ensureTable();
+  // Same Node clock as the record timestamps, so the marker and the rows it is
+  // compared against never come from unsynchronized clocks.
   const seenAt = new Date();
   await db
     .insert(adminSectionSeen)
     .values({ adminUserId: adminId, section, seenAt })
     .onDuplicateKeyUpdate({ set: { seenAt } });
-  cache.delete(adminId);
+  // Callers that need the post-mark counts must use getUnreadCounts(), which is
+  // always computed fresh; never reuse a snapshot taken before this write.
 }

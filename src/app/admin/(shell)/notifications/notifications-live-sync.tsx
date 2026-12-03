@@ -1,16 +1,21 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useContext, useEffect, useRef } from "react";
 import { LiveSyncContext } from "@/components/live-sync";
-import { readJsonResponse } from "@/lib/client-response";
+import { readJsonResponseStrict } from "@/lib/client-response";
 
 const NORMAL_POLL_MS = 5_000;
 const PENDING_POLL_MS = 3_000;
 
 /**
- * Keeps the Notification Log page in real-time sync with new and updated
+ * Keeps the Notification Log page's data in sync with new and updated
  * notification records without requiring a manual browser refresh.
+ *
+ * This is a DATA-ONLY refresh: it reloads server-rendered rows when the sync
+ * key changes (a new row, a pending -> sent/failed transition, a retry, or an
+ * acknowledgement). It must never advance the Notifications seen marker — that
+ * happens only when the admin explicitly activates the page's Refresh chip or
+ * navigates into the section.
  */
 export default function NotificationsLiveSync({
   syncKey,
@@ -19,93 +24,98 @@ export default function NotificationsLiveSync({
   syncKey: string;
   hasPending: boolean;
 }) {
-  const router = useRouter();
   const live = useContext(LiveSyncContext);
   const syncKeyRef = useRef(syncKey);
-  const syncingRef = useRef(false);
+  const refreshPendingRef = useRef(false);
 
   useEffect(() => {
     syncKeyRef.current = syncKey;
   }, [syncKey]);
 
-  const refreshNow = useCallback(async () => {
-    if (syncingRef.current) return;
-    syncingRef.current = true;
-    try {
-      if (live) {
-        await live.viewNew("notifications");
-      } else {
-        router.refresh();
-      }
-    } finally {
-      syncingRef.current = false;
-    }
-  }, [live, router]);
+  // Coalesced data-only refresh. While a refresh is pending, further change
+  // notifications are folded into that one refresh; when it completes the
+  // remembered sync key is updated to the latest value, so one unchanged server
+  // state never triggers a second refresh.
+  const refreshData = useCallback(
+    (nextKey: string) => {
+      if (refreshPendingRef.current) return;
+      refreshPendingRef.current = true;
+      if (live) live.refreshData();
+      else window.location.reload();
+      syncKeyRef.current = nextKey;
+      refreshPendingRef.current = false;
+    },
+    [live],
+  );
 
-  // Immediately pull new notifications when the shared shell unread poll detects them.
-  const unreadCount = live?.unread.notifications ?? 0;
-  useEffect(() => {
-    if (unreadCount > 0) {
-      void refreshNow();
-    }
-  }, [unreadCount, refreshNow]);
-
-  // Also watch for in-place status transitions (pending -> sent/failed) and acknowledgements.
+  // Poll the notification sync key. One interval owner, single-flight, with
+  // backoff on errors; idles while hidden and refreshes once on visibility.
   useEffect(() => {
     let stopped = false;
     let timer = 0;
     let failures = 0;
+    let controller: AbortController | null = null;
     const baseInterval = hasPending ? PENDING_POLL_MS : NORMAL_POLL_MS;
 
     async function check() {
-      if (stopped) return;
-      if (document.visibilityState === "visible") {
-        try {
-          const response = await fetch("/api/admin/notifications/sync", {
-            cache: "no-store",
-            headers: { "x-sjaa-passive": "1" },
-          });
-          if (response.status === 401) {
-            stopped = true;
-            window.location.assign("/admin/login");
-            return;
+      if (stopped || controller) return;
+      if (document.visibilityState !== "visible") return;
+      controller = new AbortController();
+      const requestController = controller;
+      try {
+        const response = await fetch("/api/admin/notifications/sync", {
+          cache: "no-store",
+          headers: { "x-sjaa-passive": "1" },
+          signal: requestController.signal,
+        });
+        if (response.status === 401) {
+          stopped = true;
+          window.location.assign("/admin/login");
+          return;
+        }
+        const data = await readJsonResponseStrict<{ ok?: boolean; key?: string }>(
+          response,
+          "The notification sync request returned an invalid response",
+        );
+        if (data.ok && typeof data.key === "string" && !stopped) {
+          failures = 0;
+          if (data.key !== syncKeyRef.current) {
+            refreshData(data.key);
           }
-          const data = await readJsonResponse<{ ok?: boolean; key?: string }>(
-            response,
-            "The notification sync request returned an invalid response",
-          );
-          if (response.ok && data.ok && typeof data.key === "string" && !stopped) {
-            failures = 0;
-            if (data.key !== syncKeyRef.current) {
-              await refreshNow();
-            }
-          } else {
-            failures++;
-          }
-        } catch {
+        } else if (!stopped) {
           failures++;
         }
-      }
-      if (!stopped) {
-        const delay = Math.min(30_000, baseInterval * 2 ** Math.min(failures, 3));
-        timer = window.setTimeout(check, delay);
+      } catch {
+        if (!stopped) failures++;
+      } finally {
+        if (controller === requestController) controller = null;
       }
     }
 
-    timer = window.setTimeout(check, baseInterval);
+    function schedule() {
+      if (stopped) return;
+      const delay = Math.min(30_000, baseInterval * 2 ** Math.min(failures, 3));
+      timer = window.setTimeout(() => {
+        void check().finally(schedule);
+      }, delay);
+    }
+
     const onVisible = () => {
-      if (document.visibilityState === "visible") {
-        window.clearTimeout(timer);
-        void check();
-      }
+      if (document.visibilityState !== "visible" || stopped) return;
+      window.clearTimeout(timer);
+      if (controller) return; // a check is already in flight; it will reschedule
+      void check().finally(schedule);
     };
+
+    schedule();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       stopped = true;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      controller?.abort();
     };
-  }, [hasPending, refreshNow]);
+  }, [hasPending, refreshData]);
 
   return null;
 }
