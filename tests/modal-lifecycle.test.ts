@@ -10,7 +10,9 @@ import {
   type TabWrapDecision,
 } from "../src/components/modal/modal-logic";
 import {
+  acquireScrollLock,
   registerOverlay,
+  releaseScrollLock,
   unregisterOverlay,
   isTopmostOverlay,
   prefersReducedMotion,
@@ -118,6 +120,56 @@ test("shared overlay stack: DialogFrame registers with isDialogFrame flag", () =
   });
   assert.ok(id >= 0, "DialogFrame should get a valid overlay ID");
   unregisterOverlay(id);
+});
+
+test("releasing a modal scroll lock restores body styles and scroll position", () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const scrollCalls: number[] = [];
+  const body = {
+    style: {
+      position: "relative",
+      top: "4px",
+      width: "90%",
+      overflow: "auto",
+      paddingRight: "2px",
+    },
+  };
+  let token: symbol | null = null;
+  try {
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        innerWidth: 1000,
+        scrollY: 240,
+        scrollTo: (_x: number, y: number) => scrollCalls.push(y),
+      },
+    });
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { body, documentElement: { clientWidth: 980 } },
+    });
+
+    token = acquireScrollLock();
+    assert.equal(body.style.position, "fixed");
+    releaseScrollLock(token);
+    token = null;
+
+    assert.deepEqual(body.style, {
+      position: "relative",
+      top: "4px",
+      width: "90%",
+      overflow: "auto",
+      paddingRight: "2px",
+    });
+    assert.deepEqual(scrollCalls, [240]);
+  } finally {
+    if (token) releaseScrollLock(token);
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+    if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
 });
 
 test("prefersReducedMotion: returns false in test environment", () => {

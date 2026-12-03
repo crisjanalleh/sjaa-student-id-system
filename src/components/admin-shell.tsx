@@ -33,6 +33,7 @@ import ManilaClock from "@/components/manila-clock";
 import PrintProgressDock from "@/components/print-progress/print-progress-dock";
 import { Modal } from "@/components/modal";
 import { readJsonResponse } from "@/lib/client-response";
+import { createUnreadRevision } from "@/lib/unread-revision";
 import type { UnreadCounts, UnreadSection } from "@/lib/unread";
 import { applySavedTheme } from "@/lib/preferences";
 
@@ -106,6 +107,7 @@ export default function AdminShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [unread, setUnread] = useState<UnreadCounts>(initialUnread);
+  const [unreadRevision] = useState(createUnreadRevision);
   const activeSection = NAV.find((item) => item.unread && pathname.startsWith(item.href))?.unread ?? null;
 
   useEffect(() => {
@@ -138,6 +140,7 @@ export default function AdminShell({
   // badge and the page's "new" chip until the admin views them or reopens the section.
   const markSeen = useCallback(
     async (section: UnreadSection) => {
+      const revision = unreadRevision.begin();
       const response = await fetch("/api/admin/unread", {
         method: "POST",
         headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
@@ -147,9 +150,11 @@ export default function AdminShell({
         response,
         "The unread-count request returned an invalid response",
       );
-      if (response.ok && data.counts) setUnread(data.counts);
+      if (response.ok && data.counts && unreadRevision.finish(revision)) {
+        setUnread(data.counts);
+      }
     },
-    [csrfToken],
+    [csrfToken, unreadRevision],
   );
 
   const viewNew = useCallback(
@@ -184,6 +189,7 @@ export default function AdminShell({
     async function tick() {
       if (stopped) return;
       if (document.visibilityState === "visible") {
+        const revision = unreadRevision.snapshot();
         try {
           const response = await fetch("/api/admin/unread", { cache: "no-store", headers: { "x-sjaa-passive": "1" } });
           if (response.status === 401) {
@@ -195,7 +201,7 @@ export default function AdminShell({
             response,
             "The unread-count request returned an invalid response",
           );
-          if (response.ok && data.counts && !stopped) {
+          if (response.ok && data.counts && !stopped && unreadRevision.isCurrent(revision)) {
             failures = 0;
             setUnread((prev) =>
               UNREAD_KEYS.every((key) => prev[key] === data.counts![key]) ? prev : data.counts!,
@@ -220,7 +226,7 @@ export default function AdminShell({
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [unreadRevision]);
   const liveSync = useMemo(() => ({ unread, viewNew }), [unread, viewNew]);
   const totalUnread = UNREAD_KEYS.reduce((sum, key) => sum + unread[key], 0);
 

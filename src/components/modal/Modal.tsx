@@ -141,7 +141,6 @@ export function Modal({
   }, []);
 
   // Mount: register with shared overlay stack, acquire scroll lock, focus first element
-  // Unmount (handled by phase="closed" cleanup effect): unregister, release scroll lock, restore focus
   useLayoutEffect(() => {
     if (!isOpen) return;
 
@@ -166,6 +165,19 @@ export function Modal({
       }
     }
   }, [isOpen, handleClose]);
+
+  useLayoutEffect(() => {
+    return () => {
+      if (overlayIdRef.current >= 0) {
+        unregisterOverlay(overlayIdRef.current);
+        overlayIdRef.current = -1;
+      }
+      if (scrollLockTokenRef.current) {
+        releaseScrollLock(scrollLockTokenRef.current);
+        scrollLockTokenRef.current = null;
+      }
+    };
+  }, []);
 
   // Keyboard and focusin handlers - only active when modal is interactive (open phase) and topmost
   useEffect(() => {
