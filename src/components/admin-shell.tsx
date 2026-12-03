@@ -33,7 +33,7 @@ import ManilaClock from "@/components/manila-clock";
 import PrintProgressDock from "@/components/print-progress/print-progress-dock";
 import { Modal } from "@/components/modal";
 import { readJsonResponseStrict } from "@/lib/client-response";
-import { createUnreadRevision } from "@/lib/unread-revision";
+import { createCrossTabPort, createUnreadCoordinator } from "@/lib/unread-revision";
 import { parseMarkSeenResponse, parseUnreadCountsPayload, unreadCountsEqual, type UnreadResponseBody } from "@/lib/unread-counts";
 import type { UnreadCounts, UnreadSection } from "@/lib/unread";
 import { applySavedTheme } from "@/lib/preferences";
@@ -109,8 +109,10 @@ export default function AdminShell({
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [unread, setUnread] = useState<UnreadCounts>(initialUnread);
   const unreadRef = useRef(unread);
-  const [unreadRevision] = useState(createUnreadRevision);
+  const [coordinator] = useState(createUnreadCoordinator);
+  const [crossTab] = useState(createCrossTabPort);
   const refreshingRef = useRef(false);
+  const refreshTimerRef = useRef(0);
   const activeSection = NAV.find((item) => item.unread && pathname.startsWith(item.href))?.unread ?? null;
 
   const applyUnread = useCallback((next: UnreadCounts) => {
@@ -122,6 +124,16 @@ export default function AdminShell({
   useEffect(() => {
     applySavedTheme();
   }, []);
+
+  // Another tab of the same admin marked a section read: invalidate any poll
+  // that was in flight here so it cannot restore a stale count.
+  useEffect(() => {
+    const unsubscribe = crossTab.subscribe(() => coordinator.noteCrossTabMutation());
+    return () => {
+      unsubscribe();
+      crossTab.close();
+    };
+  }, [coordinator, crossTab]);
 
   function toggleCollapsed() {
     setCollapsedPref(!collapsed);
@@ -146,37 +158,51 @@ export default function AdminShell({
   }, [drawerOpen]);
 
   // Data-only reload: re-renders server components but never advances a seen
-  // marker. Coalesces concurrent callers into a single in-flight refresh.
+  // marker. Coalesces bursts: while a refresh is already requested, further
+  // calls are folded into one trailing refresh scheduled on the next tick, so a
+  // single unchanged state does not cause a storm of refreshes.
   const refreshData = useCallback(() => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
-    try {
-      router.refresh();
-    } finally {
+    window.clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = window.setTimeout(() => {
       refreshingRef.current = false;
-    }
+      router.refresh();
+    }, 0);
   }, [router]);
 
-  // The single mark-seen path. The unread counts are replaced only after the
-  // server confirms success with a complete, valid payload; any failure throws
-  // so callers can surface it and the counts are retained.
+  // The single mark-seen path. A mutation invalidates any in-flight poll and
+  // blocks new polls until it settles. The unread counts are replaced only
+  // after the server confirms success with a complete, valid payload; any
+  // failure throws so callers can surface it and the counts are retained.
   const markSectionSeen = useCallback(
     async (section: UnreadSection) => {
-      const revision = unreadRevision.begin();
-      const response = await fetch("/api/admin/unread", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
-        body: JSON.stringify({ section }),
-      });
-      const body = await readJsonResponseStrict<UnreadResponseBody>(
-        response,
-        "The unread-count request returned an invalid response",
-      );
-      const result = parseMarkSeenResponse(response.ok, body);
-      if (!result.ok) throw new Error(result.error);
-      if (unreadRevision.finish(revision)) applyUnread(result.counts);
+      const seq = coordinator.beginMutation();
+      try {
+        const response = await fetch("/api/admin/unread", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
+          body: JSON.stringify({ section }),
+        });
+        const body = await readJsonResponseStrict<UnreadResponseBody>(
+          response,
+          "The unread-count request returned an invalid response",
+        );
+        const result = parseMarkSeenResponse(response.ok, body);
+        if (!result.ok) throw new Error(result.error);
+        const outcome = coordinator.finishMutation(seq);
+        if (outcome.apply) {
+          applyUnread(result.counts);
+          // Announce to other tabs of this admin (section name only).
+          crossTab.post(section);
+        }
+      } catch (error) {
+        // Ensure the coordinator resumes polling even on failure.
+        coordinator.finishMutation(seq);
+        throw error;
+      }
     },
-    [applyUnread, csrfToken, unreadRevision],
+    [applyUnread, coordinator, crossTab, csrfToken],
   );
 
   // Entering a section marks it read (its list was just rendered). Arrivals after
@@ -195,9 +221,9 @@ export default function AdminShell({
     })();
   }, [activeSection, markSectionSeen]);
 
-  // Single-flight unread polling. Each tick claims a unique request sequence, so
-  // an older response that resolves late can never overwrite a newer poll or a
-  // mark-seen mutation. Idles while the tab is hidden, refreshes once on
+  // Single-flight unread polling. The coordinator guarantees only the newest
+  // valid poll applies and that no poll starts or applies while a mark-seen
+  // mutation is pending. Idles while the tab is hidden, refreshes once on
   // visibility, backs off on errors, and aborts in-flight work on unmount.
   useEffect(() => {
     let stopped = false;
@@ -208,9 +234,12 @@ export default function AdminShell({
     async function tick() {
       if (stopped || controller) return;
       if (document.visibilityState !== "visible") return;
-      const revision = unreadRevision.begin();
+      const generation = coordinator.currentGeneration();
+      const poll = coordinator.beginPoll();
+      if (!poll) return; // a mutation is pending; it will resume polling
       controller = new AbortController();
       const requestController = controller;
+      coordinator.setPollAbort(() => requestController.abort());
       try {
         const response = await fetch("/api/admin/unread", {
           cache: "no-store",
@@ -228,13 +257,15 @@ export default function AdminShell({
         );
         const result = parseUnreadCountsPayload(body);
         if (!result.ok) throw new Error(result.error);
-        if (!stopped && unreadRevision.isCurrent(revision)) {
+        if (!stopped && coordinator.pollIsCurrent(poll.seq, generation)) {
           failures = 0;
           applyUnread(result.counts);
         }
       } catch {
         if (!stopped) failures++;
       } finally {
+        coordinator.setPollAbort(null);
+        coordinator.endPoll(poll.seq);
         if (controller === requestController) controller = null;
       }
     }
@@ -259,10 +290,12 @@ export default function AdminShell({
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      window.clearTimeout(refreshTimerRef.current);
       document.removeEventListener("visibilitychange", onVisible);
       controller?.abort();
+      coordinator.setPollAbort(null);
     };
-  }, [applyUnread, unreadRevision]);
+  }, [applyUnread, coordinator]);
 
   const liveSync = useMemo(
     () => ({ unread, markSectionSeen, refreshData }),

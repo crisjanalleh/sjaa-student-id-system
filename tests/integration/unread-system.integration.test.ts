@@ -99,8 +99,8 @@ test("notifications: new row after marker is unread, mark-seen clears, later row
         recipientEmail: `n1-${tag}@test.example`,
         notificationType: "ready_for_claiming",
         sentStatus: "pending",
-        createdAt: new Date(),
-        updatedAt: new Date(),
+        // createdAt omitted: MariaDB NOW() default (DB clock), matching the
+        // real mailer write path.
       })
       .$returningId();
     notificationIds.push(log.id);
@@ -124,8 +124,6 @@ test("notifications: new row after marker is unread, mark-seen clears, later row
         recipientEmail: `n2-${tag}@test.example`,
         notificationType: "rejection_notice",
         sentStatus: "pending",
-        createdAt: new Date(),
-        updatedAt: new Date(),
       })
       .$returningId();
     notificationIds.push(log2.id);
@@ -168,8 +166,6 @@ test("notifications: a delivery-status update to an old row does not create a ne
         recipientEmail: `n3-${tag}@test.example`,
         notificationType: "ready_for_claiming",
         sentStatus: "pending",
-        createdAt: new Date(),
-        updatedAt: new Date(),
       })
       .$returningId();
     notificationIds.push(log.id);
@@ -250,7 +246,8 @@ test("audit: own events are excluded while another admin's events count as unrea
   const appIds: number[] = [];
   const auditIds: number[] = [];
   try {
-    await setSeen(adminId, "audit", new Date(Date.now() - 60_000));
+    // Marker at "now" (DB clock); events created afterwards use the DB default.
+    await markSectionSeen(adminId, "audit");
     const [app] = await db
       .insert(studentApplications)
       .values({
@@ -277,7 +274,6 @@ test("audit: own events are excluded while another admin's events count as unrea
         action: "application.reviewed",
         entityType: "application",
         entityId: String(app.id),
-        createdAt: new Date(),
       })
       .$returningId();
     auditIds.push(own.id);
@@ -288,7 +284,6 @@ test("audit: own events are excluded while another admin's events count as unrea
         action: "application.reviewed",
         entityType: "application",
         entityId: String(app.id),
-        createdAt: new Date(),
       })
       .$returningId();
     auditIds.push(other.id);
@@ -311,6 +306,11 @@ test("isolation: one admin's read markers do not clear another admin's unread co
   const appIds: number[] = [];
   const notificationIds: number[] = [];
   try {
+    // Both admins start from a marker at "now" (DB clock), then a notification
+    // is created after it, so it is unread for both.
+    await markSectionSeen(adminA, "notifications");
+    await markSectionSeen(adminB, "notifications");
+
     const [app] = await db
       .insert(studentApplications)
       .values({
@@ -336,15 +336,10 @@ test("isolation: one admin's read markers do not clear another admin's unread co
         recipientEmail: `s1-${tag}@test.example`,
         notificationType: "ready_for_claiming",
         sentStatus: "pending",
-        createdAt: new Date(),
-        updatedAt: new Date(),
       })
       .$returningId();
     notificationIds.push(log.id);
 
-    const past = new Date(Date.now() - 60_000);
-    await setSeen(adminA, "notifications", past);
-    await setSeen(adminB, "notifications", past);
     assert.ok((await getUnreadCounts(adminA)).notifications >= 1);
     assert.ok((await getUnreadCounts(adminB)).notifications >= 1);
 
@@ -419,6 +414,254 @@ test("precision: seen markers and counts are consistent at DATETIME(3) precision
 
     const after = await getUnreadCounts(adminId);
     assert.ok(after.notifications >= 1, "row created after the marker is unread");
+  } finally {
+    if (notificationIds.length) await db.delete(notificationLogs).where(inArray(notificationLogs.id, notificationIds));
+    if (appIds.length) await db.delete(studentApplications).where(inArray(studentApplications.id, appIds));
+  }
+});
+
+test("applications: a new application after the marker is unread, mark-seen clears, later one is unread again", async () => {
+  const adminId = adminIds[0];
+  const appIds: number[] = [];
+  try {
+    await setSeen(adminId, "applications", new Date(Date.now() - 60_000));
+
+    const [app] = await db
+      .insert(studentApplications)
+      .values({
+        applicationCode: `UNR-${tag}-ap1`,
+        studentIdNumber: `U${tag}ap1`,
+        firstName: "Test",
+        middleName: null,
+        lastName: "ap1",
+        suffix: null,
+        address: "Integration test",
+        gradeLevel: "Grade 10",
+        trackStrand: null,
+        emergencyContactName: "Test Contact",
+        emergencyContactPhone: "0000000000",
+        status: "pending",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .$returningId();
+    appIds.push(app.id);
+
+    const before = await getUnreadCounts(adminId);
+    assert.ok(before.applications >= 1, "new application should be unread");
+
+    await markSectionSeen(adminId, "applications");
+    const afterSeen = await getUnreadCounts(adminId);
+    assert.equal(afterSeen.applications, 0, "applications cleared after mark-seen");
+
+    const [app2] = await db
+      .insert(studentApplications)
+      .values({
+        applicationCode: `UNR-${tag}-ap2`,
+        studentIdNumber: `U${tag}ap2`,
+        firstName: "Test",
+        middleName: null,
+        lastName: "ap2",
+        suffix: null,
+        address: "Integration test",
+        gradeLevel: "Grade 10",
+        trackStrand: null,
+        emergencyContactName: "Test Contact",
+        emergencyContactPhone: "0000000000",
+        status: "pending",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .$returningId();
+    appIds.push(app2.id);
+
+    const afterSecond = await getUnreadCounts(adminId);
+    assert.ok(afterSecond.applications >= 1, "a new application after the marker is unread again");
+  } finally {
+    if (appIds.length) await db.delete(studentApplications).where(inArray(studentApplications.id, appIds));
+  }
+});
+
+test("applications: a soft-deleted application is never counted as unread", async () => {
+  const adminId = adminIds[0];
+  const appIds: number[] = [];
+  try {
+    await setSeen(adminId, "applications", new Date(Date.now() - 60_000));
+    const [app] = await db
+      .insert(studentApplications)
+      .values({
+        applicationCode: `UNR-${tag}-ap3`,
+        studentIdNumber: `U${tag}ap3`,
+        firstName: "Test",
+        middleName: null,
+        lastName: "ap3",
+        suffix: null,
+        address: "Integration test",
+        gradeLevel: "Grade 10",
+        trackStrand: null,
+        emergencyContactName: "Test Contact",
+        emergencyContactPhone: "0000000000",
+        status: "pending",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        deletedAt: new Date(),
+      })
+      .$returningId();
+    appIds.push(app.id);
+
+    const counts = await getUnreadCounts(adminId);
+    assert.equal(counts.applications, 0, "a soft-deleted application must not count as unread");
+  } finally {
+    if (appIds.length) await db.delete(studentApplications).where(inArray(studentApplications.id, appIds));
+  }
+});
+
+test("qr: a token created after the marker is unread, mark-seen clears, later token is unread again", async () => {
+  const adminId = adminIds[0];
+  const tokenIds: number[] = [];
+  try {
+    // Marker at "now" (DB clock); tokens created afterwards use the DB default.
+    await markSectionSeen(adminId, "qr");
+
+    const [token] = await db
+      .insert(applicationAccessTokens)
+      .values({
+        tokenHash: `qr-${tag}-1-${randomUUID().replaceAll("-", "")}`,
+        label: `QR ${tag} 1`,
+        createdByAdminId: adminId,
+      })
+      .$returningId();
+    tokenIds.push(token.id);
+
+    const before = await getUnreadCounts(adminId);
+    assert.ok(before.qr >= 1, "new QR token should be unread");
+
+    await markSectionSeen(adminId, "qr");
+    const afterSeen = await getUnreadCounts(adminId);
+    assert.equal(afterSeen.qr, 0, "qr cleared after mark-seen");
+
+    const [token2] = await db
+      .insert(applicationAccessTokens)
+      .values({
+        tokenHash: `qr-${tag}-2-${randomUUID().replaceAll("-", "")}`,
+        label: `QR ${tag} 2`,
+        createdByAdminId: adminId,
+      })
+      .$returningId();
+    tokenIds.push(token2.id);
+
+    const afterSecond = await getUnreadCounts(adminId);
+    assert.ok(afterSecond.qr >= 1, "a new QR token after the marker is unread again");
+  } finally {
+    if (tokenIds.length) await db.delete(applicationAccessTokens).where(inArray(applicationAccessTokens.id, tokenIds));
+  }
+});
+
+test("timestamp paths: Node-clock applications and DB-clock notifications are each correct around the marker", async () => {
+  const adminId = adminIds[0];
+  const appIds: number[] = [];
+  const notificationIds: number[] = [];
+  try {
+    // --- Node-clock path: applications (createdAt written by the app) ---
+    await setSeen(adminId, "applications", new Date(Date.now() - 60_000));
+    const [oldApp] = await db
+      .insert(studentApplications)
+      .values({
+        applicationCode: `UNR-${tag}-tn1`,
+        studentIdNumber: `U${tag}tn1`,
+        firstName: "Test",
+        middleName: null,
+        lastName: "tn1",
+        suffix: null,
+        address: "Integration test",
+        gradeLevel: "Grade 10",
+        trackStrand: null,
+        emergencyContactName: "Test Contact",
+        emergencyContactPhone: "0000000000",
+        status: "pending",
+        createdAt: new Date(Date.now() - 5_000),
+        updatedAt: new Date(Date.now() - 5_000),
+      })
+      .$returningId();
+    appIds.push(oldApp.id);
+    await markSectionSeen(adminId, "applications");
+    const afterAppMark = await getUnreadCounts(adminId);
+    assert.equal(afterAppMark.applications, 0, "Node-clock application created before the marker is not unread");
+
+    const [newApp] = await db
+      .insert(studentApplications)
+      .values({
+        applicationCode: `UNR-${tag}-tn2`,
+        studentIdNumber: `U${tag}tn2`,
+        firstName: "Test",
+        middleName: null,
+        lastName: "tn2",
+        suffix: null,
+        address: "Integration test",
+        gradeLevel: "Grade 10",
+        trackStrand: null,
+        emergencyContactName: "Test Contact",
+        emergencyContactPhone: "0000000000",
+        status: "pending",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .$returningId();
+    appIds.push(newApp.id);
+    const afterNewApp = await getUnreadCounts(adminId);
+    assert.ok(afterNewApp.applications >= 1, "Node-clock application created after the marker is unread");
+
+    // --- DB-clock path: notifications (createdAt from a MariaDB NOW() default) ---
+    await markSectionSeen(adminId, "notifications");
+    const [app] = await db
+      .insert(studentApplications)
+      .values({
+        applicationCode: `UNR-${tag}-tn3`,
+        studentIdNumber: `U${tag}tn3`,
+        firstName: "Test",
+        middleName: null,
+        lastName: "tn3",
+        suffix: null,
+        address: "Integration test",
+        gradeLevel: "Grade 10",
+        trackStrand: null,
+        emergencyContactName: "Test Contact",
+        emergencyContactPhone: "0000000000",
+        status: "pending",
+      })
+      .$returningId();
+    appIds.push(app.id);
+    const [oldLog] = await db
+      .insert(notificationLogs)
+      .values({
+        applicationId: app.id,
+        recipientEmail: `tn3-${tag}@test.example`,
+        notificationType: "ready_for_claiming",
+        sentStatus: "pending",
+        // createdAt omitted: MariaDB NOW() default (DB clock).
+      })
+      .$returningId();
+    notificationIds.push(oldLog.id);
+    // The marker was taken before this row, so the row is unread; mark again to
+    // move the marker past it and prove it clears.
+    const beforeNotif = await getUnreadCounts(adminId);
+    assert.ok(beforeNotif.notifications >= 1, "DB-clock notification created after the marker is unread");
+    await markSectionSeen(adminId, "notifications");
+    const afterNotifMark = await getUnreadCounts(adminId);
+    assert.equal(afterNotifMark.notifications, 0, "DB-clock notification created before the marker is not unread");
+
+    const [newLog] = await db
+      .insert(notificationLogs)
+      .values({
+        applicationId: app.id,
+        recipientEmail: `tn4-${tag}@test.example`,
+        notificationType: "ready_for_claiming",
+        sentStatus: "pending",
+      })
+      .$returningId();
+    notificationIds.push(newLog.id);
+    const afterNewNotif = await getUnreadCounts(adminId);
+    assert.ok(afterNewNotif.notifications >= 1, "DB-clock notification created after the marker is unread");
   } finally {
     if (notificationIds.length) await db.delete(notificationLogs).where(inArray(notificationLogs.id, notificationIds));
     if (appIds.length) await db.delete(studentApplications).where(inArray(studentApplications.id, appIds));

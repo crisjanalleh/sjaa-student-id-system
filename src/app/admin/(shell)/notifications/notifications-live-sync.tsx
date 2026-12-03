@@ -26,27 +26,37 @@ export default function NotificationsLiveSync({
 }) {
   const live = useContext(LiveSyncContext);
   const syncKeyRef = useRef(syncKey);
-  const refreshPendingRef = useRef(false);
+  const refreshTimerRef = useRef(0);
+  const pendingKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     syncKeyRef.current = syncKey;
   }, [syncKey]);
 
-  // Coalesced data-only refresh. While a refresh is pending, further change
-  // notifications are folded into that one refresh; when it completes the
-  // remembered sync key is updated to the latest value, so one unchanged server
-  // state never triggers a second refresh.
+  // Honest, bounded coalescing. router.refresh() is fire-and-forget (returns
+  // void), so we cannot hold a real in-flight promise. Instead, repeated change
+  // detections within a short trailing window are folded into a single refresh:
+  // the first schedules a refresh on the next tick; further detections update
+  // the remembered key but do not schedule another. This prevents a burst of
+  // transitions from causing a storm of RSC refreshes while still converging.
   const refreshData = useCallback(
     (nextKey: string) => {
-      if (refreshPendingRef.current) return;
-      refreshPendingRef.current = true;
-      if (live) live.refreshData();
-      else window.location.reload();
-      syncKeyRef.current = nextKey;
-      refreshPendingRef.current = false;
+      pendingKeyRef.current = nextKey;
+      if (refreshTimerRef.current) return;
+      refreshTimerRef.current = window.setTimeout(() => {
+        refreshTimerRef.current = 0;
+        syncKeyRef.current = pendingKeyRef.current ?? syncKeyRef.current;
+        pendingKeyRef.current = null;
+        if (live) live.refreshData();
+        else window.location.reload();
+      }, 0);
     },
     [live],
   );
+
+  useEffect(() => {
+    return () => window.clearTimeout(refreshTimerRef.current);
+  }, []);
 
   // Poll the notification sync key. One interval owner, single-flight, with
   // backoff on errors; idles while hidden and refreshes once on visibility.

@@ -85,19 +85,46 @@ export function applicationsUnreadWhere(seenAt: Date) {
   return and(isNull(studentApplications.deletedAt), gt(studentApplications.createdAt, seenAt));
 }
 
-// Read the per-admin seen markers, creating any missing section from "now" so
-// first-time admins start from the current moment rather than the whole
-// history. The marker uses the same Node clock as the application/audit/
-// notification record timestamps, keeping comparisons on a single clock.
+// Sections whose unread-relevant record timestamps are written by the Node
+// process via `new Date()` (student_applications.created_at from the apply
+// route, and reviewed_at from the review/transition route). Every other section
+// (qr, notifications, audit) relies on a MariaDB `NOW()` column default.
+//
+// The mysql2 pool uses timezone:"local", so a Node `new Date()` round-trips to
+// the correct instant, but a MariaDB `NOW()` default (session time_zone +00:00)
+// stores UTC wall-clock that reads back 8h behind under a UTC+8 Node process.
+// The seen marker must therefore be written on the SAME clock as the records it
+// is compared against, per section, or the comparison is skewed by the offset.
+const NODE_CLOCK_SECTIONS: ReadonlySet<UnreadSection> = new Set(["applications", "print"]);
+
+function usesNodeClock(section: UnreadSection): boolean {
+  return NODE_CLOCK_SECTIONS.has(section);
+}
+
+// Read the per-admin seen markers, creating any missing section from the clock
+// that matches its records (Node clock for applications/print, database clock
+// for qr/notifications/audit) so first-time admins start from "now" rather than
+// the whole history and the marker never disagrees with a record by a clock
+// offset.
 async function readSeenMarkers(adminId: number): Promise<Map<UnreadSection, Date>> {
   await ensureTable();
   let rows = await db.select().from(adminSectionSeen).where(eq(adminSectionSeen.adminUserId, adminId));
   const missing = UNREAD_SECTIONS.filter((section) => !rows.some((row) => row.section === section));
   if (missing.length) {
-    const now = new Date();
+    // Node-clock sections get a Node Date (round-trips exactly). DB-clock
+    // sections get UTC_TIMESTAMP(3) written directly by the database so the
+    // stored wall-clock matches the NOW() defaults on their records; routing
+    // the DB value through a JS Date would shift it by the local offset.
+    const nodeNow = new Date();
     await db
       .insert(adminSectionSeen)
-      .values(missing.map((section) => ({ adminUserId: adminId, section, seenAt: now })))
+      .values(
+        missing.map((section) => ({
+          adminUserId: adminId,
+          section,
+          seenAt: usesNodeClock(section) ? nodeNow : sql`UTC_TIMESTAMP(3)`,
+        })),
+      )
       .onDuplicateKeyUpdate({ set: { adminUserId: sql`admin_user_id` } });
     rows = await db.select().from(adminSectionSeen).where(eq(adminSectionSeen.adminUserId, adminId));
   }
@@ -139,13 +166,24 @@ export function getUnreadCounts(adminId: number): Promise<UnreadCounts> {
 
 export async function markSectionSeen(adminId: number, section: UnreadSection) {
   await ensureTable();
-  // Same Node clock as the record timestamps, so the marker and the rows it is
-  // compared against never come from unsynchronized clocks.
-  const seenAt = new Date();
+  // The marker must share the clock of the records this section counts:
+  // applications/print rows carry Node `new Date()` timestamps, while
+  // qr/notifications/audit rows use MariaDB `NOW()` defaults (session
+  // time_zone +00:00). Under timezone:"local" a Node Date round-trips to the
+  // correct instant, but a DB default stores UTC wall-clock that reads back 8h
+  // behind; writing that marker through a JS Date would shift it by the local
+  // offset, so the DB-clock marker is written directly with UTC_TIMESTAMP(3).
+  if (usesNodeClock(section)) {
+    await db
+      .insert(adminSectionSeen)
+      .values({ adminUserId: adminId, section, seenAt: new Date() })
+      .onDuplicateKeyUpdate({ set: { seenAt: new Date() } });
+    return;
+  }
   await db
     .insert(adminSectionSeen)
-    .values({ adminUserId: adminId, section, seenAt })
-    .onDuplicateKeyUpdate({ set: { seenAt } });
+    .values({ adminUserId: adminId, section, seenAt: sql`UTC_TIMESTAMP(3)` })
+    .onDuplicateKeyUpdate({ set: { seenAt: sql`UTC_TIMESTAMP(3)` } });
   // Callers that need the post-mark counts must use getUnreadCounts(), which is
   // always computed fresh; never reuse a snapshot taken before this write.
 }

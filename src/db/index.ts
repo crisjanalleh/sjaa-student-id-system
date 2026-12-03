@@ -49,7 +49,15 @@ const pool =
     user: decodeURIComponent(parsedUrl.username),
     password: decodeURIComponent(parsedUrl.password),
     database: decodeURIComponent(parsedUrl.pathname.slice(1)),
-    timezone: "Z",
+    // DATETIME columns store the session's local wall-clock (the server's
+    // system time_zone, e.g. Asia/Singapore), and MariaDB NOW() defaults write
+    // that same wall-clock. "local" makes mysql2 serialize Date parameters and
+    // parse DATETIME results in the Node process's local zone, so a Node Date
+    // round-trips to the exact same instant (verified delta 0). The previous
+    // "Z" interpreted stored wall-clock as UTC and read every timestamp 8h
+    // behind, which skewed unread comparisons. See the unread seen_at write in
+    // src/lib/unread.ts, which uses the database clock for the same reason.
+    timezone: "local",
     waitForConnections: true,
     connectionLimit,
     queueLimit,
