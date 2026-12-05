@@ -1,4 +1,5 @@
 import type { CardDesignSettings } from "@/db/schema";
+import type { TemplateDocument } from "@/lib/template-document";
 
 export const DEFAULT_CARD_DESIGN: CardDesignSettings = {
   signatorySignature: null,
@@ -49,4 +50,9 @@ export function normalizeCardDesign(value: unknown): CardDesignSettings {
     photoOffsetX: boundedNumber(record.photoOffsetX, 0, -5, 5),
     photoOffsetY: boundedNumber(record.photoOffsetY, 0, -5, 5),
   };
+}
+
+export function normalizeTemplateDocument(doc: unknown): TemplateDocument {
+  const { validateTemplateDocument } = require("@/lib/template-document");
+  return validateTemplateDocument(doc);
 }

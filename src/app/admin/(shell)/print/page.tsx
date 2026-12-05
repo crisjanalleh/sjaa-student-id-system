@@ -4,6 +4,7 @@ import { CalendarClock, ChevronRight, Printer } from "lucide-react";
 import SortIcon from "@/components/sort-icon";
 import QuickTip from "@/components/quick-tip";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { applicationListColumns } from "@/db/columns";
 import { academicTerms, adminUsers, printBatches, studentApplications, studentTermValidations, type CardValidationSnapshot } from "@/db/schema";
@@ -32,6 +33,7 @@ export default async function PrintSelectPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const ctx = await getAdminContext();
+  if (!ctx) redirect("/admin/login");
   const params = await searchParams;
   const rawPage = Array.isArray(params.page) ? params.page[0] : params.page;
   const rawBatchPage = Array.isArray(params.batchPage) ? params.batchPage[0] : params.batchPage;

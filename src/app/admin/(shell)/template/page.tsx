@@ -1,6 +1,7 @@
 import { db } from "@/db";
 import { adminUsers } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { redirect } from "next/navigation";
 import { getAdminContext } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
 import { normalizeCardDesign } from "@/lib/card-design";
@@ -17,6 +18,7 @@ export const metadata = { title: "ID Template" };
 
 export default async function TemplatePage() {
   const ctx = await getAdminContext();
+  if (!ctx) redirect("/admin/login");
   const row = await getTemplateConfig();
   let updatedByName: string | null = null;
   if (row.updatedByAdminId) {
@@ -27,7 +29,6 @@ export default async function TemplatePage() {
       .limit(1);
     updatedByName = u[0]?.fullName ?? null;
   }
-  void ctx;
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 pb-12">
@@ -83,6 +84,7 @@ export default async function TemplatePage() {
           signatoryName: row.signatoryName,
           signatoryTitle: row.signatoryTitle,
           designSettings: normalizeCardDesign(row.designSettings),
+          documentSchemaVersion: row.documentSchemaVersion,
         }}
       />
     </div>

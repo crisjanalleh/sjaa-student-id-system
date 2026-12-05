@@ -61,6 +61,7 @@ const templateSnapshot = {
     photoOffsetX: 0,
     photoOffsetY: 0,
   },
+  documentSchemaVersion: 1,
 };
 
 async function createBatch(label: string, count: number): Promise<{ id: number; itemIds: number[] }> {

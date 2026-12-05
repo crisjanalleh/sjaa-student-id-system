@@ -5,8 +5,9 @@ import {
   idTemplateConfig,
   type AdminTemplateConfig,
 } from "@/db/schema";
-import { normalizeCardDesign } from "@/lib/card-design";
+import { normalizeCardDesign, normalizeTemplateDocument } from "@/lib/card-design";
 import { currentSchoolYear, resolveSchoolYear } from "@/lib/school-year";
+import type { TemplateDocument } from "@/lib/template-document";
 
 export type TemplateRow = typeof idTemplateConfig.$inferSelect;
 
@@ -42,6 +43,7 @@ async function initializeTemplateConfig(executor: Executor): Promise<void> {
     .insert(idTemplateConfig)
     .values({
       version: 1,
+      documentSchemaVersion: 1,
       schoolYear: defaultSchoolYear(),
       orientation: "portrait" as const,
       showTrackStrand: true,
@@ -66,7 +68,7 @@ export async function getTemplateConfigForUpdate(executor: Executor): Promise<Te
   return rows[0];
 }
 
-export function templateSnapshot(row: TemplateRow) {
+export function templateSnapshot(row: TemplateRow): AdminTemplateConfig & { document?: TemplateDocument } {
   return {
     // Freeze "auto" into a concrete year so reprinting an old batch never changes its validity years.
     schoolYear: resolveSchoolYear(row.schoolYear),
@@ -76,6 +78,7 @@ export function templateSnapshot(row: TemplateRow) {
     signatoryName: row.signatoryName,
     signatoryTitle: row.signatoryTitle,
     designSettings: normalizeCardDesign(row.designSettings),
+    documentSchemaVersion: row.documentSchemaVersion,
   };
 }
 
@@ -105,5 +108,6 @@ export function normalizeTemplateSnapshot(snapshot: unknown): AdminTemplateConfi
     signatoryTitle:
       typeof record.signatoryTitle === "string" ? record.signatoryTitle : "School Principal",
     designSettings: normalizeCardDesign(record.designSettings),
+    documentSchemaVersion: typeof record.documentSchemaVersion === "number" ? record.documentSchemaVersion : 1,
   };
 }

@@ -28,6 +28,7 @@ export const MIGRATION_DEPENDENCIES = Object.freeze({
   "migrate-student-signature.ts": [],
   "migrate-template-config-singleton.ts": [],
   "migrate-template-design.ts": [],
+  "migrate-template-document-schema-version.ts": [],
   "migrate-template-orientation.ts": [],
   "migrate-validation-card-snapshots.ts": ["migrate-semester-validation-and-corrections.ts"],
   "migrate-validation-reason-check.ts": ["migrate-validation-card-snapshots.ts"],

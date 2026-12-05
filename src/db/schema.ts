@@ -59,6 +59,7 @@ export type AdminTemplateConfig = {
   signatoryName: string;
   signatoryTitle: string;
   designSettings: CardDesignSettings;
+  documentSchemaVersion: number;
 };
 
 export type CardDesignSettings = {
@@ -310,6 +311,7 @@ export const idTemplateConfig = mysqlTable("id_template_config", {
   id: int("id").autoincrement().primaryKey(),
   singletonGuard: int("singleton_guard").generatedAlwaysAs(sql`1`, { mode: "virtual" }),
   version: int("version").notNull().default(1),
+  documentSchemaVersion: int("document_schema_version").notNull().default(1),
   schoolYear: varchar("school_year", { length: 20 }).notNull(),
   orientation: mysqlEnum("orientation", ["landscape", "portrait"]).notNull().default("portrait"),
   showTrackStrand: boolean("show_track_strand").notNull().default(true),
