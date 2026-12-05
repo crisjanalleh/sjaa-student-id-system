@@ -185,18 +185,30 @@ test("Invalid element properties rejection - rejects negative height", () => {
   assert.equal(result.success, false);
 });
 
-test("Invalid element properties rejection - rejects out-of-bounds x coordinate", () => {
+test("Schema validation scope - accepts out-of-bounds x coordinate (bounds are a separate check)", () => {
+  // Zod document-schema validation checks structure and property types only.
+  // Canvas-bound violations are detected by checkCanvasBounds()/checkAllCanvasBounds(),
+  // not by the schema, so an out-of-bounds x still parses successfully here.
   const doc = getDefaultTemplateDocument();
   doc.faces.front.elements[0] = createTestTextElement({ x: CANVAS_WIDTH + 100 });
   const result = safeValidateTemplateDocument(doc);
-  assert.equal(result.success, true); // Zod doesn't validate canvas bounds, only type constraints
+  assert.equal(result.success, true);
+  // The dedicated bounds check is what flags the violation.
+  const bounds = checkCanvasBounds(doc.faces.front.elements[0]);
+  assert.equal(bounds.inBounds, false);
 });
 
-test("Invalid element properties rejection - rejects out-of-bounds y coordinate", () => {
+test("Schema validation scope - accepts out-of-bounds y coordinate (bounds are a separate check)", () => {
+  // Zod document-schema validation checks structure and property types only.
+  // Canvas-bound violations are detected by checkCanvasBounds()/checkAllCanvasBounds(),
+  // not by the schema, so an out-of-bounds y still parses successfully here.
   const doc = getDefaultTemplateDocument();
   doc.faces.front.elements[0] = createTestTextElement({ y: CANVAS_HEIGHT + 100 });
   const result = safeValidateTemplateDocument(doc);
-  assert.equal(result.success, true); // Zod doesn't validate canvas bounds, only type constraints
+  assert.equal(result.success, true);
+  // The dedicated bounds check is what flags the violation.
+  const bounds = checkCanvasBounds(doc.faces.front.elements[0]);
+  assert.equal(bounds.inBounds, false);
 });
 
 test("Invalid element properties rejection - rejects invalid rotation", () => {
@@ -281,6 +293,49 @@ test("Canvas bounds checking - accepts elements within canvas bounds", () => {
   const { inBounds, violations } = checkCanvasBounds(element);
   assert.equal(inBounds, true);
   assert.equal(violations.length, 0);
+});
+
+test("Canvas bounds checking - accepts an element exactly filling the canvas", () => {
+  const element = createTestTextElement({ x: 0, y: 0, width: CANVAS_WIDTH, height: CANVAS_HEIGHT });
+  const { inBounds, violations } = checkCanvasBounds(element);
+  assert.equal(inBounds, true);
+  assert.equal(violations.length, 0);
+});
+
+test("Canvas bounds checking - flags an element whose right edge is one unit past the canvas", () => {
+  const element = createTestTextElement({ x: 0, y: 0, width: CANVAS_WIDTH + 1, height: 10 });
+  const { inBounds, violations } = checkCanvasBounds(element);
+  assert.equal(inBounds, false);
+  assert.ok(violations.some((v) => v.includes("exceeds canvas width")));
+});
+
+test("Canvas bounds checking - flags an element whose bottom edge is one unit past the canvas", () => {
+  const element = createTestTextElement({ x: 0, y: 0, width: 10, height: CANVAS_HEIGHT + 1 });
+  const { inBounds, violations } = checkCanvasBounds(element);
+  assert.equal(inBounds, false);
+  assert.ok(violations.some((v) => v.includes("exceeds canvas height")));
+});
+
+test("Canvas bounds checking - checkAllCanvasBounds reports every violating element", () => {
+  const doc = getDefaultTemplateDocument();
+  doc.faces.front.elements.push(createTestTextElement({ id: "oob-x", x: CANVAS_WIDTH + 50 }));
+  doc.faces.back.elements.push(createTestTextElement({ id: "oob-y", y: CANVAS_HEIGHT + 50 }));
+  const { inBounds, violations } = checkAllCanvasBounds(doc);
+  assert.equal(inBounds, false);
+  assert.ok(violations.some((v) => v.includes("oob-x")));
+  assert.ok(violations.some((v) => v.includes("oob-y")));
+});
+
+test("Renderer preview overflow - out-of-bounds elements still validate but are reported by bounds check", () => {
+  // The renderer can preview an overflowing layout without resizing the canvas;
+  // the schema accepts the document and checkAllCanvasBounds reports the overflow.
+  const doc = getDefaultTemplateDocument();
+  doc.faces.front.elements.push(createTestTextElement({ id: "overflow", x: CANVAS_WIDTH - 10, width: 500 }));
+  const validated = safeValidateTemplateDocument(doc);
+  assert.equal(validated.success, true);
+  const bounds = checkAllCanvasBounds(validated.data);
+  assert.equal(bounds.inBounds, false);
+  assert.ok(bounds.violations.some((v) => v.includes("overflow")));
 });
 
 test("Default document - has valid default document", () => {

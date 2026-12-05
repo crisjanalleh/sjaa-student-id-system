@@ -59,6 +59,7 @@ export default async function PrintBatchOutputPage({
     .orderBy(asc(printBatchItems.id));
 
   const template = normalizeTemplateSnapshot(batch.templateSnapshot);
+  const templateDocument = template.document;
   const cardsPerPage = 9;
   const pages = chunks(items, cardsPerPage);
   const validationWarningCount = items.reduce((total, { app, cardSnapshot }) => {
@@ -117,12 +118,26 @@ export default async function PrintBatchOutputPage({
         ).length}
         frontSets={pages.map((pageItems, pageIndex) =>
           pageItems.map((item) => (
-            <IdCard key={`f-${pageIndex}-${item.app.id}`} variant="front" template={template} {...cardProps(item)} />
+            <IdCard
+              key={`f-${pageIndex}-${item.app.id}`}
+              variant="front"
+              template={template}
+              document={templateDocument}
+              legacy={!templateDocument}
+              {...cardProps(item)}
+            />
           )),
         )}
         backSets={pages.map((pageItems, pageIndex) =>
           pageItems.map((item) => (
-            <IdCard key={`b-${pageIndex}-${item.app.id}`} variant="back" template={template} {...cardProps(item)} />
+            <IdCard
+              key={`b-${pageIndex}-${item.app.id}`}
+              variant="back"
+              template={template}
+              document={templateDocument}
+              legacy={!templateDocument}
+              {...cardProps(item)}
+            />
           )),
         )}
         notice={

@@ -31,6 +31,7 @@ export const AUDIT_ACTIONS = [
   "application.deleted",
   "application.claimed",
   "template.updated",
+  "template.asset_uploaded",
   "batch.created",
   "batch.printed",
   "notification.queued",

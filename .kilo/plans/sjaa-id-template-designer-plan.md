@@ -525,3 +525,80 @@ None remaining — all key decisions resolved.
 1. User reviews plan and answers open questions
 2. Begin Phase 1 implementation: create `template-document.ts` with canonical model
 3. Run typecheck/lint after each phase
+
+---
+
+## Phase 1 — COMPLETED (verified)
+- `src/lib/template-document/` model + defaults + compat created.
+- `tests/template-document.test.ts` — 36 pass (incl. boundary tests).
+- `npm run typecheck` clean; `npm run lint` 0 errors (5 pre-existing warnings).
+
+## Phase 2 — COMPLETED (verified 2026-12-05)
+### Implemented
+- `src/lib/template-document/compat.ts` — `deriveDocumentFromTemplate()` overlays CardDesignSettings onto default document; `getDefaultDocumentCopy()`, `mmToUnits`/`unitsToMm`.
+- `src/components/id-card-document-renderer.tsx` — `DocumentFaceSvg` + `renderDocumentFace()` renders all element kinds (text, image, shape, path, field.text, field.image, field.validationGrid) to a single SVG; CR80 viewBox `0 0 53.98 85.6`.
+- `src/components/id-card.tsx` — `IdCard`/`ScaledIdCard` accept `document?` + `legacy?`; legacy path preserved as `LegacyCardFront`/`LegacyCardBack`.
+- `src/lib/template.ts` — `TemplateSnapshot` type; `templateSnapshot()` attaches validated document; `normalizeTemplateSnapshot()` preserves/validates present document with safe legacy config-only path.
+- `src/db/schema.ts` — `printBatches.templateSnapshot` typed `AdminTemplateConfig & { document?: TemplateDocument }`.
+- `src/app/admin/(print)/print/[id]/page.tsx` — document-aware: passes `document`/`legacy` to `IdCard`.
+
+### Tests (all pass)
+- `test:template-document` — 36 pass.
+- `test:id-card-document-renderer` — 16 pass (new).
+- `test:id-card-preview` — 7 pass.
+- print unit tests — 19 pass.
+- `test:template-snapshot-integration` — 6 pass (run directly via tsx; drizzle-kit push hangs in this env — pre-existing).
+
+### Live Browser QA (isolated test DB `sjaa_id_system_test`, `next dev -p 3100`, dist `.next-qa`)
+PASS (HTTP 200, 0 console errors) unless noted:
+- `/admin` dashboard; `/admin/applications`; `/admin/applications/98` (ID card preview, hasCard:true).
+- `/admin/template` — 2 document faces, `data-renderer="document"`, CR80 viewBox, SHS/JHS + validation scenario toggles + Save present.
+- `/admin/validation`; `/admin/print`; `/admin/qr`; `/admin/notifications`; `/admin/audit`; `/admin/profile`; `/admin/login`.
+- `/admin/print/18` — LEGACY batch (no document in snapshot): 2 cards, `renderer:"legacy"`, print sheet present. Historical/legacy compatibility confirmed.
+- `/admin/print/19` — DOCUMENT batch (document in snapshot): 2 document cards (`docCards:2`, `legacyCards:0`), CR80 viewBox, print sheet present.
+- `/apply` (no token) → "A valid application link is required"; `/apply/invalidtoken123` → redirect `/apply?error=invalid`; `/acknowledge` (no token) → "acknowledgement link is unavailable".
+- Unauthenticated `/admin/template` → redirect to `/admin/login` (access control intact).
+- Narrow viewport 390px on `/apply` → no horizontal overflow (scrollW=390=innerW).
+
+### Not verified (blocked / out of Phase 2 scope)
+- Template save flow + signature upload/clear with synthetic image — browser connection drops during multi-step flows; these are Phase 3+ editor features, not Phase 2 renderer scope.
+- `drizzle-kit push` hangs at "Pulling schema from database" (pre-existing env issue; also breaks `test:batch-integration`). Workaround: `node scripts/migrate-all.mjs` + direct tsx for integration tests.
+
+### Cleanup done
+- Reverted `next.config.ts` `distDir` override and `tsconfig.json` `.next-qa` include.
+- Stopped dev server; removed `.next-qa/`; removed temp seed scripts and `qa-dashboard.png`.
+- No commit/push performed (per rules).
+
+### Git status (uncommitted, Phase 1+2 work)
+- Modified: `package.json`, `src/app/admin/(print)/print/[id]/page.tsx`, `src/components/id-card.tsx`, `src/db/schema.ts`, `src/lib/template.ts`, `tests/template-document.test.ts`, `tsconfig.json` (reverted to original).
+- New: `scripts/run-template-snapshot-integration.mjs`, `src/components/id-card-document-renderer.tsx`, `src/lib/template-document/compat.ts`, `tests/id-card-document-renderer.test.ts`, `tests/integration/template-snapshot.integration.test.ts`.
+
+---
+
+## Phase 3 — Private Asset Management: COMPLETED (verified 2026-12-05)
+### Implemented
+- `src/lib/template-assets.ts` — private asset service (mirrors `photos.ts`):
+  - `uploadTemplateAsset({buffer,byteLength})` — 1 MB cap, 4 MP bomb guard, PNG/JPEG allowlist, EXIF rotate + metadata strip, re-encode (PNG compressionLevel 9 preserving alpha / JPEG q85 flattened), opaque `tpl_<32hex>.png|.jpg` key, stored outside web root at `storage/template-assets/<shard>/<key>` (mode 0o640). Returns `{assetKey, metadata: AssetMetadata}`.
+  - `readTemplateAsset(key)` / `deleteTemplateAsset(key)` — strict `KEY_RE` allowlist blocks path traversal.
+  - `deleteUnreferencedAssets()` — v1 NO-DELETION no-op (`{scanned:0,deleted:0}`).
+  - `assetKeyFromDataUrl(dataUrl)` — normalizes legacy `designSettings.signatorySignature` data URLs into asset storage (for Phase 4 first-publish migration).
+  - `TEMPLATE_ASSET_ROOT` env override for test isolation (turbopackIgnore-marked).
+- `src/app/api/admin/template/assets/route.ts` — POST upload (requireAdminApi + csrfOk + withIntakeSlot + readFormDataBounded 2 MB; audits `template.asset_uploaded`).
+- `src/app/api/admin/template/assets/[key]/route.ts` — GET authenticated stream (requireAdminApi; private no-store; key length + pattern validated).
+- `src/lib/audit.ts` — added `template.asset_uploaded` action (action column is plain varchar(80), no CHECK constraint → no DB migration needed).
+- Document model already had `AssetMetadata` + `assets` record + `assetKey`/`placeholderAssetKey` refs from Phase 1 (no model change required).
+
+### Tests (all pass)
+- `test:template-assets` — 13 pass (valid PNG/JPEG, >1 MB reject, tiny reject, non-image reject, GIF reject, 6 MP bomb reject, read-back, path-traversal reject, manual delete, no-op cleanup, data-URL normalize + malformed reject).
+- Combined unit run (template-document 36 + id-card-document-renderer 16 + template-assets 13) = 65 pass.
+
+### Verification
+- `npm run typecheck` clean; `npm run lint` 0 errors (5 pre-existing warnings); `npm run build` exit 0 (turbopack tracing warning resolved via turbopackIgnore).
+
+### Not verified (live)
+- Live authenticated upload/GET round-trip — dev server could not run a second instance (user's dev server holds the `.next` lock; `distDir` override was reverted). Routes mirror the existing photo route's proven auth pattern; logic covered by unit tests.
+
+### Notes / deviations
+- No DB migration for Phase 3 (assets are filesystem + document-JSON metadata; no-deletion policy). Phase 4 versioning migration therefore has no asset dependency.
+- Service does not take `adminId` (auth + audit live at the route, matching `photos.ts`); plan's `adminId` param intent preserved via route-level `ctx.admin.id` audit.
+- `import "server-only"` omitted from the service so `tsx --test` can resolve it (Next.js alias, not a real package); service is only imported by server API routes.

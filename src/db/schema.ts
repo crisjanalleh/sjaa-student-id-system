@@ -16,6 +16,7 @@ import {
   uniqueIndex,
   varchar,
 } from "drizzle-orm/mysql-core";
+import type { TemplateDocument } from "@/lib/template-document";
 
 export const applicationStatusValues = [
   "pending",
@@ -338,7 +339,7 @@ export const printBatches = mysqlTable(
     batchCode: varchar("batch_code", { length: 32 }).notNull(),
     createdByAdminId: int("created_by_admin_id"),
     templateVersion: int("template_version").notNull(),
-    templateSnapshot: json("template_snapshot").$type<AdminTemplateConfig>().notNull(),
+    templateSnapshot: json("template_snapshot").$type<AdminTemplateConfig & { document?: TemplateDocument }>().notNull(),
     cardCount: int("card_count").notNull().default(0),
     createdAt: datetime("created_at", { mode: "date", fsp: 3 }).default(sql`(now())`).notNull(),
     printedAt: datetime("printed_at", { mode: "date", fsp: 3 }),

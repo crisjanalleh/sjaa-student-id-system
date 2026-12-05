@@ -7,6 +7,9 @@ import SjaaLogo from "@/components/sjaa-logo";
 import type { IdCardData } from "@/lib/id-card-data";
 import { isSeniorHigh, validationGridFor } from "@/lib/id-validation-grid";
 import { resolveSchoolYear } from "@/lib/school-year";
+import type { TemplateDocument } from "@/lib/template-document";
+import { deriveDocumentFromTemplate } from "@/lib/template-document/compat";
+import { renderDocumentFace } from "@/components/id-card-document-renderer";
 
 export type { IdCardData } from "@/lib/id-card-data";
 
@@ -93,7 +96,7 @@ function BackArt() {
   );
 }
 
-function CardFront({
+function LegacyCardFront({
   data,
   template,
   photoUrl,
@@ -349,7 +352,7 @@ function CardFront({
   );
 }
 
-function CardBack({
+function LegacyCardBack({
   data,
   template,
   validations,
@@ -539,6 +542,8 @@ export function IdCard({
   photoUrl,
   validations = [],
   legacyValidationOutput = false,
+  document,
+  legacy = false,
 }: {
   data: IdCardData;
   template: AdminTemplateConfig;
@@ -546,20 +551,53 @@ export function IdCard({
   photoUrl?: string | null;
   validations?: readonly CardValidationSnapshot[];
   legacyValidationOutput?: boolean;
+  document?: TemplateDocument;
+  legacy?: boolean;
 }) {
   const portraitTemplate: AdminTemplateConfig =
     template.orientation === "portrait"
       ? template
       : { ...template, orientation: "portrait" };
-  return variant === "front" ? (
-    <CardFront data={data} template={portraitTemplate} photoUrl={photoUrl} />
-  ) : (
-    <CardBack
-      data={data}
-      template={portraitTemplate}
-      validations={validations}
-      legacyValidationOutput={legacyValidationOutput}
-    />
+
+  // Historical print batches without a document snapshot keep the legacy
+  // renderer so their appearance never changes. New batches and all live
+  // previews render the validated document (derived from the active config when
+  // no explicit document is supplied).
+  if (legacy && !document) {
+    return variant === "front" ? (
+      <LegacyCardFront data={data} template={portraitTemplate} photoUrl={photoUrl} />
+    ) : (
+      <LegacyCardBack
+        data={data}
+        template={portraitTemplate}
+        validations={validations}
+        legacyValidationOutput={legacyValidationOutput}
+      />
+    );
+  }
+
+  const resolvedDocument = document ?? deriveDocumentFromTemplate(portraitTemplate);
+  const face = renderDocumentFace(
+    resolvedDocument,
+    variant,
+    data,
+    validations,
+    portraitTemplate,
+    photoUrl,
+    legacyValidationOutput
+  );
+
+  return (
+    <div
+      className="id-card id-card-portrait id-card-document"
+      style={cardSize("portrait")}
+      data-orientation="portrait"
+      data-renderer="document"
+      aria-label={variant === "front" ? "ID card front" : "ID card back"}
+    >
+      {face}
+      {variant === "front" && <SchoolLogo className="sjaa-front-logo" />}
+    </div>
   );
 }
 
@@ -576,6 +614,8 @@ export function ScaledIdCard({
   photoUrl?: string | null;
   validations?: readonly CardValidationSnapshot[];
   legacyValidationOutput?: boolean;
+  document?: TemplateDocument;
+  legacy?: boolean;
 }) {
   const dimensions = PORTRAIT_SIZE;
   const w = dimensions.width * MM * scale;

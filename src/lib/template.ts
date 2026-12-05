@@ -6,10 +6,14 @@ import {
   type AdminTemplateConfig,
 } from "@/db/schema";
 import { normalizeCardDesign, normalizeTemplateDocument } from "@/lib/card-design";
+import { deriveDocumentFromTemplate } from "@/lib/template-document/compat";
 import { currentSchoolYear, resolveSchoolYear } from "@/lib/school-year";
-import type { TemplateDocument } from "@/lib/template-document";
+import { safeValidateTemplateDocument, type TemplateDocument } from "@/lib/template-document";
 
 export type TemplateRow = typeof idTemplateConfig.$inferSelect;
+
+/** A template snapshot may carry the full validated document for new batches. */
+export type TemplateSnapshot = AdminTemplateConfig & { document?: TemplateDocument };
 
 type Executor = Pick<typeof db, "select" | "insert">;
 
@@ -68,8 +72,8 @@ export async function getTemplateConfigForUpdate(executor: Executor): Promise<Te
   return rows[0];
 }
 
-export function templateSnapshot(row: TemplateRow): AdminTemplateConfig & { document?: TemplateDocument } {
-  return {
+export function templateSnapshot(row: TemplateRow): TemplateSnapshot {
+  const config: AdminTemplateConfig = {
     // Freeze "auto" into a concrete year so reprinting an old batch never changes its validity years.
     schoolYear: resolveSchoolYear(row.schoolYear),
     orientation: "portrait" as const,
@@ -80,9 +84,22 @@ export function templateSnapshot(row: TemplateRow): AdminTemplateConfig & { docu
     designSettings: normalizeCardDesign(row.designSettings),
     documentSchemaVersion: row.documentSchemaVersion,
   };
+  // Derive the applicable document from the canonical default plus the current
+  // active configuration and validate it before freezing it into the snapshot.
+  const document = deriveDocumentFromTemplate(config);
+  return { ...config, document };
 }
 
-export function normalizeTemplateSnapshot(snapshot: unknown): AdminTemplateConfig {
+/**
+ * Normalizes a persisted template snapshot.
+ *
+ * - When the snapshot contains a `document`, it is validated and preserved.
+ * - When it does not (legacy batches), a safe config-only normalization is
+ *   returned and no document is invented, so the legacy renderer is used.
+ * - An invalid present document is surfaced explicitly rather than silently
+ *   dropped, so corrupted persisted data is never mistaken for a legacy batch.
+ */
+export function normalizeTemplateSnapshot(snapshot: unknown): TemplateSnapshot {
   let value: unknown = snapshot;
   if (typeof value === "string") {
     try {
@@ -99,7 +116,7 @@ export function normalizeTemplateSnapshot(snapshot: unknown): AdminTemplateConfi
   const schoolYear =
     typeof record.schoolYear === "string" ? record.schoolYear : defaultSchoolYear();
 
-  return {
+  const config: AdminTemplateConfig = {
     schoolYear,
     orientation: "portrait",
     showTrackStrand: record.showTrackStrand !== false,
@@ -110,4 +127,31 @@ export function normalizeTemplateSnapshot(snapshot: unknown): AdminTemplateConfi
     designSettings: normalizeCardDesign(record.designSettings),
     documentSchemaVersion: typeof record.documentSchemaVersion === "number" ? record.documentSchemaVersion : 1,
   };
+
+  if (record.document === undefined || record.document === null) {
+    // Legacy snapshot without a document: config-only, legacy renderer path.
+    return config;
+  }
+
+  const validated = safeValidateTemplateDocument(record.document);
+  if (!validated.success) {
+    // A present-but-invalid document is a data integrity problem, not a legacy
+    // batch. Fail closed with an explicit error instead of silently dropping it.
+    throw new Error(
+      `Persisted template snapshot contains an invalid document: ${validated.error.issues
+        .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+        .join("; ")}`
+    );
+  }
+  return { ...config, document: validated.data };
+}
+
+/**
+ * Config-only normalization that never returns a document. Used by callers that
+ * only need the legacy configuration (e.g. preview revision computation) and
+ * must not be affected by document presence.
+ */
+export function normalizeTemplateConfig(snapshot: unknown): AdminTemplateConfig {
+  const { document: _document, ...config } = normalizeTemplateSnapshot(snapshot);
+  return config;
 }
