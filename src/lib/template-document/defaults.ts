@@ -73,6 +73,7 @@ function createTextElement(
     textAlign: options.textAlign ?? "left",
     lineHeight: options.lineHeight ?? 1.2,
     letterSpacing: options.letterSpacing ?? 0,
+    textFit: options.textFit ?? "natural",
   };
 }
 
@@ -158,6 +159,7 @@ function createDataBoundTextElement(
     textAlign: options.textAlign ?? "left",
     lineHeight: options.lineHeight ?? 1.2,
     letterSpacing: options.letterSpacing ?? 0,
+    textFit: options.textFit ?? "natural",
     maxLines: options.maxLines,
     truncation: options.truncation ?? "ellipsis",
   };
@@ -213,7 +215,7 @@ function createValidationGridElement(
     showSchoolLogo: options.showSchoolLogo ?? true,
     cellStyle: {
       fontFamily: FONT_STACKS.serif,
-      fontSize: 8,
+      fontSize: px(8),
       color: COLORS.black,
       ...options.cellStyle,
     },
@@ -224,6 +226,21 @@ const MM_TO_UNITS = 100;
 
 function mm(x: number): number {
   return Math.round(x * MM_TO_UNITS);
+}
+
+/**
+ * CSS pixel → canonical 0.01 mm units.
+ *
+ * The legacy renderer expressed several font sizes in CSS pixels (the student
+ * name, the LRN line, the emergency-contact rows, the validation grid, the
+ * principal block). The canonical document coordinate system is 0.01 mm, so a
+ * legacy pixel value must be converted — never divided by 100 as if it were
+ * already 0.01 mm. 1px = 25.4/96 mm = 26.4583… units.
+ */
+const PX_TO_UNITS = (25.4 / 96) * MM_TO_UNITS;
+
+function px(x: number): number {
+  return Math.round(x * PX_TO_UNITS);
 }
 
 export const DEFAULT_TEMPLATE_DOCUMENT: TemplateDocument = {
@@ -284,85 +301,106 @@ function createFrontFace(): FaceDocument {
     })
   );
 
+  // School headings, tagline and address lines are fixed-width artwork in the
+  // legacy SVG (textLength + lengthAdjust). They use textFit:"fit" so the
+  // renderer reproduces the exact width instead of letting them expand.
   elements.push(
-    createTextElement("front_school_name_1", "SAN JOSE ADVENTIST", mm(13.1), mm(5.7), mm(38.3), mm(5), {
+    createTextElement("front_school_name_1", "SAN JOSE ADVENTIST", mm(13.1), mm(8.9), mm(38.3), mm(5), {
       zIndex: 10,
       fontFamily: FONT_STACKS.sans,
       fontSize: mm(3.7),
       fontWeight: 900,
       color: COLORS.gold,
+      textAlign: "center",
+      textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("front_school_name_2", "ACADEMY INC.", mm(19.1), mm(9.4), mm(26.8), mm(4), {
+    createTextElement("front_school_name_2", "ACADEMY INC.", mm(19.1), mm(12.2), mm(26.8), mm(4), {
       zIndex: 10,
       fontFamily: FONT_STACKS.sans,
       fontSize: mm(3.7),
       fontWeight: 900,
       color: COLORS.gold,
+      textAlign: "center",
+      textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("front_tagline", '"The school that trains for service."', mm(13.3), mm(12.7), mm(37.5), mm(4), {
+    createTextElement("front_tagline", '"The school that trains for service."', mm(13.3), mm(15.2), mm(37.5), mm(4), {
       zIndex: 10,
       fontFamily: FONT_STACKS.script,
       fontSize: mm(2.9),
       fontWeight: 700,
       color: "#c8372d",
+      textAlign: "center",
+      textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("front_address_1", "V. Mariano St., San Roque 2, San Jose, Occ. Mindoro", mm(2.6), mm(16.3), mm(47), mm(3), {
+    createTextElement("front_address_1", "V. Mariano St., San Roque 2, San Jose, Occ. Mindoro", mm(2.6), mm(18.9), mm(47), mm(3), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.45),
       fontWeight: 700,
       color: COLORS.white,
+      textAlign: "left",
+      textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("front_address_2", "Tel. No.: (043) 491 - 2579", mm(15.5), mm(18.5), mm(21.6), mm(2.5), {
+    createTextElement("front_address_2", "Tel. No.: (043) 491 - 2579", mm(15.5), mm(21.0), mm(21.6), mm(2.5), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.45),
       fontWeight: 700,
       color: COLORS.white,
+      textAlign: "left",
+      textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("front_address_3", "Email Address: sjaa_sjaes@yahoo.com", mm(8.8), mm(20.8), mm(34.6), mm(2.5), {
+    createTextElement("front_address_3", "Email Address: sjaa_sjaes@yahoo.com", mm(8.8), mm(23.2), mm(34.6), mm(2.5), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.45),
       fontWeight: 700,
       color: COLORS.white,
+      textAlign: "left",
+      textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("front_level_label", "SENIOR HIGH SCHOOL", mm(6.4), mm(25.8), mm(42.2), mm(5), {
+    createDataBoundTextElement("front_level_label", "grade_level", mm(6), mm(30.3), mm(42.2), mm(5), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(4),
       fontWeight: 900,
       color: COLORS.darkBlue,
+      textAlign: "left",
+      textFit: "fit",
       locked: true,
     })
   );
 
+  // School logo: rendered by the card shell (SchoolLogo) at the legacy CSS
+  // position (top 1mm, left 0.2mm, 12.4×12.4mm). The document keeps a
+  // placeholder image element at the same geometry for completeness; the
+  // renderer draws the shell logo and skips this element.
   elements.push(
-    createDataBoundImageElement("front_logo", "student_photo", mm(2), mm(2), mm(10), mm(10), {
+    createDataBoundImageElement("front_logo", "student_photo", mm(0.2), mm(1), mm(12.4), mm(12.4), {
       zIndex: 12,
       fit: "contain",
       placeholderAssetKey: "placeholder_logo",
@@ -370,49 +408,65 @@ function createFrontFace(): FaceDocument {
     })
   );
 
+  // Student photo: legacy .sjaa-front-photo is a 30.1×30.6mm box at
+  // (11.1, 26.5) with a 0.9mm gold border and a cover image inset inside it.
   elements.push(
-    createDataBoundImageElement("front_photo", "student_photo", mm(2), mm(28), mm(14), mm(14), {
+    createDataBoundImageElement("front_photo", "student_photo", mm(11.1), mm(26.5), mm(30.1), mm(30.6), {
       zIndex: 15,
       fit: "cover",
       locked: false,
     })
   );
 
+  // Student name: legacy .sjaa-front-name, top 58.2mm, left 0.9mm, width
+  // 52.2mm, 2-line clamp. Font size is applied by the compat overlay from the
+  // legacy px value; the default here is the 10.5px baseline in 0.01mm units.
   elements.push(
-    createDataBoundTextElement("front_name", "student_name", mm(18), mm(29), mm(34), mm(10), {
+    createDataBoundTextElement("front_name", "student_name", mm(0.9), mm(58.2), mm(52.2), mm(5.4), {
       zIndex: 20,
       fontFamily: FONT_STACKS.serif,
-      fontSize: 10.5,
-      fontWeight: 800,
-      color: COLORS.darkBlue,
+      fontSize: px(10.5),
+      fontWeight: 900,
+      color: "#1a1a1a",
+      textAlign: "center",
+      lineHeight: 1.05,
+      maxLines: 2,
+      truncation: "ellipsis",
       locked: false,
     })
   );
 
+  // LRN row: legacy .sjaa-front-lrn is a centred, single-line row at top
+  // 62.4mm (11px, #1d4f9c). "LRN:" and the value are separate elements that
+  // sit on the same baseline.
   elements.push(
-    createTextElement("front_lrn_label", "LRN:", mm(18), mm(42), mm(10), mm(3), {
+    createTextElement("front_lrn_label", "LRN:", mm(14), mm(62.4), mm(10), mm(4), {
       zIndex: 15,
-      fontFamily: FONT_STACKS.serif,
-      fontSize: mm(2.5),
+      fontFamily: "Verdana, 'Segoe UI', sans-serif",
+      fontSize: px(11),
       fontWeight: 700,
-      color: COLORS.black,
+      color: COLORS.blue,
+      textAlign: "right",
       locked: true,
     })
   );
 
   elements.push(
-    createDataBoundTextElement("front_lrn_value", "student_lrn", mm(28), mm(42), mm(24), mm(3), {
+    createDataBoundTextElement("front_lrn_value", "student_lrn", mm(26.2), mm(62.4), mm(24), mm(4), {
       zIndex: 20,
       fontFamily: FONT_STACKS.mono,
-      fontSize: mm(2.5),
+      fontSize: px(11),
       fontWeight: 700,
-      color: COLORS.darkBlue,
+      color: COLORS.blue,
+      textAlign: "left",
       locked: false,
     })
   );
 
+  // Student signature: legacy .sjaa-student-signature box at (8, 67),
+  // 38×12mm, with the "Student Signature" label at its bottom.
   elements.push(
-    createDataBoundImageElement("front_student_signature", "student_signature", mm(2), mm(72), mm(30), mm(8), {
+    createDataBoundImageElement("front_student_signature", "student_signature", mm(8), mm(67), mm(38), mm(12), {
       zIndex: 15,
       fit: "contain",
       locked: false,
@@ -420,12 +474,13 @@ function createFrontFace(): FaceDocument {
   );
 
   elements.push(
-    createTextElement("front_student_sig_label", "Student Signature", mm(2), mm(81), mm(30), mm(3), {
+    createTextElement("front_student_sig_label", "Student Signature", mm(8), mm(78.4), mm(38), mm(3), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
-      fontSize: mm(2),
-      fontWeight: 400,
-      color: COLORS.secondaryText,
+      fontSize: px(8),
+      fontWeight: 700,
+      color: "#1a1a1a",
+      textAlign: "center",
       locked: true,
     })
   );
@@ -503,105 +558,125 @@ function createBackFace(): FaceDocument {
   );
 
   elements.push(
-    createTextElement("back_esc_text", "ESC", mm(44.2), mm(9.9), mm(9), mm(5), {
+    createTextElement("back_esc_text", "ESC", mm(44.2), mm(11.3), mm(9), mm(5), {
       zIndex: 11,
       fontFamily: "Arial, sans-serif",
       fontSize: mm(4.2),
       fontWeight: 900,
       color: COLORS.validationBlue,
       textAlign: "center",
+      textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("back_emergency_header_1", "In case of emergency or loss of this", mm(4), mm(16.7), mm(47.8), mm(4), {
+    createTextElement("back_emergency_header_1", "In case of emergency or loss of this", mm(4), mm(19.3), mm(47.8), mm(4), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.9),
       fontWeight: 400,
       color: COLORS.black,
+      textAlign: "left",
+      textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("back_emergency_header_2", "School ID, PLEASE CONTACT:", mm(7.7), mm(20.5), mm(39.9), mm(4), {
+    createTextElement("back_emergency_header_2", "School ID, PLEASE CONTACT:", mm(7.7), mm(23.1), mm(39.9), mm(4), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.9),
       fontWeight: 400,
       color: COLORS.black,
+      textAlign: "left",
+      textFit: "fit",
       locked: true,
     })
   );
 
+  // Emergency contact rows: legacy .sjaa-back-contact-list sits at (2, 22.2)
+  // and stacks name / address / phone rows 5.6mm tall with 6.2mm pitch, each
+  // offset past a 5.6mm icon + 1mm gap (text starts at 8.6mm, width 43.4mm).
   elements.push(
-    createDataBoundTextElement("back_emergency_name", "emergency_contact_name", mm(4), mm(26), mm(46), mm(5), {
+    createDataBoundTextElement("back_emergency_name", "emergency_contact_name", mm(8.6), mm(22.2), mm(43.4), mm(5.6), {
       zIndex: 20,
       fontFamily: FONT_STACKS.serif,
-      fontSize: mm(3.5),
-      fontWeight: 700,
+      fontSize: px(11),
+      fontWeight: 900,
       color: COLORS.contactValue,
+      textAlign: "left",
+      lineHeight: 1.12,
+      maxLines: 2,
+      truncation: "ellipsis",
       locked: false,
     })
   );
 
   elements.push(
-    createDataBoundTextElement("back_emergency_address", "emergency_contact_address", mm(4), mm(32), mm(46), mm(5), {
+    createDataBoundTextElement("back_emergency_address", "emergency_contact_address", mm(8.6), mm(28.6), mm(43.4), mm(5.6), {
       zIndex: 20,
       fontFamily: FONT_STACKS.serif,
-      fontSize: mm(3),
+      fontSize: px(8),
       fontWeight: 400,
       color: COLORS.contactValue,
+      textAlign: "left",
+      lineHeight: 1.12,
+      maxLines: 2,
+      truncation: "ellipsis",
       locked: false,
     })
   );
 
   elements.push(
-    createDataBoundTextElement("back_emergency_phone", "emergency_contact_phone", mm(4), mm(38), mm(46), mm(5), {
+    createDataBoundTextElement("back_emergency_phone", "emergency_contact_phone", mm(8.6), mm(34.8), mm(43.4), mm(5.6), {
       zIndex: 20,
       fontFamily: FONT_STACKS.mono,
-      fontSize: mm(3),
+      fontSize: px(10),
       fontWeight: 400,
       color: COLORS.contactValue,
+      textAlign: "left",
+      lineHeight: 1.12,
       locked: false,
     })
   );
 
-  elements.push(
-    createDataBoundTextElement("back_grade_level", "grade_level", mm(4), mm(44), mm(46), mm(4), {
-      zIndex: 20,
-      fontFamily: FONT_STACKS.serif,
-      fontSize: mm(3),
-      fontWeight: 700,
-      color: COLORS.contactValue,
-      locked: false,
-    })
-  );
+  // NOTE: the legacy portrait back has NO grade-level element. The previous
+  // document added one at y 44mm that overlapped the validation block; it has
+  // been removed to match the legacy layout.
 
   elements.push(
-    createTextElement("back_validation_title", "VALIDATION:", mm(4), mm(46), mm(20), mm(4), {
+    createTextElement("back_validation_title", "VALIDATION:", mm(4), mm(41.3), mm(20), mm(4), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
-      fontSize: mm(3),
-      fontWeight: 700,
-      color: COLORS.black,
+      fontSize: px(12),
+      fontWeight: 900,
+      color: "#1a1a1a",
+      textAlign: "left",
       locked: true,
     })
   );
 
   elements.push(
-    createValidationGridElement("back_validation_grid", mm(4), mm(50), mm(46), mm(30), {
+    createValidationGridElement("back_validation_grid", mm(3.8), mm(45.7), mm(48.1), mm(17.6), {
       zIndex: 20,
       rowCount: 4,
       showSchoolLogo: true,
+      cellStyle: {
+        fontFamily: "Arial, sans-serif",
+        fontSize: px(9),
+        color: "#1a1a1a",
+      },
       locked: false,
     })
   );
 
+  // Principal signature block: legacy .sjaa-principal-signature is a centred
+  // column at (4, 64.6) 46mm wide, 15mm tall, bottom-aligned: a 30×8mm
+  // signature image, then the name (9px, blue, uppercase) and title (6px).
   elements.push(
-    createDataBoundImageElement("back_principal_signature", "principal_signature", mm(4), mm(69), mm(30), mm(8), {
+    createDataBoundImageElement("back_principal_signature", "principal_signature", mm(11.99), mm(64.6), mm(30), mm(8), {
       zIndex: 15,
       fit: "contain",
       locked: false,
@@ -609,23 +684,26 @@ function createBackFace(): FaceDocument {
   );
 
   elements.push(
-    createDataBoundTextElement("back_signatory_name", "signatory_name", mm(4), mm(78), mm(30), mm(4), {
+    createDataBoundTextElement("back_signatory_name", "signatory_name", mm(4), mm(72.4), mm(45.98), mm(4), {
       zIndex: 20,
-      fontFamily: FONT_STACKS.serif,
-      fontSize: mm(3),
-      fontWeight: 800,
-      color: COLORS.black,
+      fontFamily: "Arial, sans-serif",
+      fontSize: px(9),
+      fontWeight: 900,
+      color: COLORS.blue,
+      textAlign: "center",
+      lineHeight: 1.05,
       locked: false,
     })
   );
 
   elements.push(
-    createDataBoundTextElement("back_signatory_title", "signatory_title", mm(4), mm(82), mm(30), mm(3), {
+    createDataBoundTextElement("back_signatory_title", "signatory_title", mm(4), mm(76.2), mm(45.98), mm(3), {
       zIndex: 20,
-      fontFamily: FONT_STACKS.serif,
-      fontSize: mm(2.5),
-      fontWeight: 400,
-      color: COLORS.secondaryText,
+      fontFamily: "Arial, sans-serif",
+      fontSize: px(6),
+      fontWeight: 700,
+      color: COLORS.darkBlue,
+      textAlign: "center",
       locked: false,
     })
   );

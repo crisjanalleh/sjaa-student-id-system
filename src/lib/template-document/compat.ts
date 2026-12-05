@@ -30,6 +30,18 @@ function unitsToMm(units: number): number {
   return units / 100;
 }
 
+/**
+ * CSS pixel → canonical 0.01 mm units (1px = 25.4/96 mm).
+ *
+ * The legacy `nameFontSize` is a CSS pixel value (8–14px). The document stores
+ * every font size in 0.01 mm, so the legacy pixel value must be converted here
+ * rather than being written into the document unchanged (the renderer would
+ * otherwise divide it by 100 again).
+ */
+function pxToUnits(px: number): number {
+  return Math.round(px * (25.4 / 96) * 100);
+}
+
 function isDataBoundText(element: Element): element is DataBoundTextElement {
   return element.kind === "field.text";
 }
@@ -68,7 +80,7 @@ function applyFrontDesign(element: Element, design: CardDesignSettings): Element
   if (isDataBoundText(element) && element.fieldId === "student_name") {
     return {
       ...element,
-      fontSize: design.nameFontSize,
+      fontSize: pxToUnits(design.nameFontSize),
       x: element.x + mmToUnits(design.nameOffsetX),
       y: element.y + mmToUnits(design.nameOffsetY),
     };

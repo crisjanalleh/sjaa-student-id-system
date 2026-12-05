@@ -195,7 +195,9 @@ test("renderer - CardDesignSettings compatibility overlay is applied", () => {
   );
   assert.ok(baseName && scaledName);
   assert.ok(baseName.kind === "field.text" && scaledName.kind === "field.text");
-  assert.equal(scaledName.fontSize, 14);
+  // The legacy nameFontSize is a CSS pixel value; the document stores font
+  // sizes in canonical 0.01 mm, so 14px converts to round(14 * 25.4/96 * 100).
+  assert.equal(scaledName.fontSize, Math.round(14 * (25.4 / 96) * 100));
   assert.ok(scaledName.x > baseName.x);
   assert.ok(scaledName.y < baseName.y);
 
@@ -323,4 +325,91 @@ test("renderer - DocumentFaceSvg is exported and renders a face", () => {
     })
   );
   assert.match(html, /sjaa-doc-face/);
+});
+
+const pxToUnits = (px: number) => Math.round(px * (25.4 / 96) * 100);
+
+test("geometry - front card matches the legacy CSS reference (0.01mm units)", () => {
+  const doc = getDefaultTemplateDocument();
+  const front = doc.faces.front.elements;
+  const byId = (id: string) => front.find((e) => e.id === id)!;
+
+  const photo = byId("front_photo");
+  assert.equal(photo.x, 1110); // 11.1mm
+  assert.equal(photo.y, 2650); // 26.5mm
+  assert.equal(photo.width, 3010); // 30.1mm
+  assert.equal(photo.height, 3060); // 30.6mm
+
+  const name = byId("front_name");
+  assert.equal(name.x, 90); // 0.9mm
+  assert.equal(name.y, 5820); // 58.2mm
+  assert.equal(name.width, 5220); // 52.2mm
+  assert.equal(name.kind, "field.text");
+  if (name.kind === "field.text") {
+    assert.equal(name.fontSize, pxToUnits(10.5));
+    assert.equal(name.maxLines, 2);
+  }
+
+  const lrn = byId("front_lrn_value");
+  assert.equal(lrn.y, 6240); // 62.4mm
+
+  const sig = byId("front_student_signature");
+  assert.equal(sig.x, 800); // 8mm
+  assert.equal(sig.y, 6700); // 67mm
+  assert.equal(sig.width, 3800); // 38mm
+  assert.equal(sig.height, 1200); // 12mm
+});
+
+test("geometry - back card matches the legacy CSS reference and has no grade-level element", () => {
+  const doc = getDefaultTemplateDocument();
+  const back = doc.faces.back.elements;
+  const byId = (id: string) => back.find((e) => e.id === id)!;
+
+  assert.equal(back.some((e) => e.id === "back_grade_level"), false);
+
+  const title = byId("back_validation_title");
+  assert.equal(title.y, 4130); // 41.3mm
+
+  const grid = byId("back_validation_grid");
+  assert.equal(grid.y, 4570); // 45.7mm
+  assert.equal(grid.height, 1760); // 17.6mm (no longer 30mm overlapping the signature)
+
+  const sig = byId("back_principal_signature");
+  assert.equal(sig.y, 6460); // 64.6mm
+
+  // The validation grid must end above the principal signature block.
+  assert.ok(grid.y + grid.height <= sig.y);
+});
+
+test("units - font sizes are stored in canonical 0.01mm, never raw CSS pixels", () => {
+  const doc = getDefaultTemplateDocument();
+  for (const face of [doc.faces.front, doc.faces.back]) {
+    for (const element of face.elements) {
+      if (element.kind === "text" || element.kind === "field.text") {
+        // A real glyph is at least ~1.5mm (150 units); a raw px value divided
+        // by 100 would be < 15 units and effectively invisible.
+        assert.ok(element.fontSize >= 150, `${element.id} fontSize ${element.fontSize} is not 0.01mm`);
+      }
+    }
+  }
+});
+
+test("units - fixed-width school artwork uses textFit fit", () => {
+  const doc = getDefaultTemplateDocument();
+  const name1 = doc.faces.front.elements.find((e) => e.id === "front_school_name_1");
+  assert.ok(name1 && name1.kind === "text");
+  if (name1.kind === "text") {
+    assert.equal(name1.textFit, "fit");
+    assert.equal(name1.textAlign, "center");
+  }
+});
+
+test("renderer - fit text emits SVG textLength and natural text uses foreignObject", () => {
+  const doc = getDefaultTemplateDocument();
+  const front = renderFace(doc, "front");
+  // Fixed artwork: textLength + lengthAdjust present.
+  assert.match(front, /textLength=/);
+  assert.match(front, /lengthAdjust="spacingAndGlyphs"/);
+  // Wrapping name: a foreignObject block is emitted.
+  assert.match(front, /<foreignObject/);
 });

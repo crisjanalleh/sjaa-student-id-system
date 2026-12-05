@@ -543,7 +543,7 @@ export function IdCard({
   validations = [],
   legacyValidationOutput = false,
   document,
-  legacy = false,
+  legacy = true,
 }: {
   data: IdCardData;
   template: AdminTemplateConfig;
@@ -559,11 +559,13 @@ export function IdCard({
       ? template
       : { ...template, orientation: "portrait" };
 
-  // Historical print batches without a document snapshot keep the legacy
-  // renderer so their appearance never changes. New batches and all live
-  // previews render the validated document (derived from the active config when
-  // no explicit document is supplied).
-  if (legacy && !document) {
+  // Production safety (Phase 2): the legacy CSS/SVG renderer is the source of
+  // truth and remains the ACTIVE path for every preview and print. The
+  // document renderer is preserved and improved but only runs when a caller
+  // explicitly opts in with `legacy={false}` AND supplies a validated document.
+  // This guarantees a not-yet-visually-verified document render can never reach
+  // a newly printed student ID.
+  if (legacy || !document) {
     return variant === "front" ? (
       <LegacyCardFront data={data} template={portraitTemplate} photoUrl={photoUrl} />
     ) : (

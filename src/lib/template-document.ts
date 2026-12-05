@@ -100,6 +100,16 @@ const TextStyleSchema = z.object({
   textAlign: z.enum(["left", "center", "right", "justify"]).default("left"),
   lineHeight: z.number().finite().positive().default(1.2),
   letterSpacing: z.number().finite().default(0),
+  /**
+   * Text-fit policy.
+   * - "natural" (default): the text wraps inside the element box, honouring
+   *   maxLines/truncation (rendered with an HTML foreignObject so line-clamp,
+   *   overflow-wrap and ellipsis behave exactly like the legacy CSS layout).
+   * - "fit": the text is laid out on a single line and stretched/compressed to
+   *   exactly the element width (rendered with SVG textLength + lengthAdjust,
+   *   matching the legacy fixed-width school-heading/address artwork).
+   */
+  textFit: z.enum(["natural", "fit"]).default("natural"),
 });
 
 const ImageStyleSchema = z.object({

@@ -602,3 +602,55 @@ PASS (HTTP 200, 0 console errors) unless noted:
 - No DB migration for Phase 3 (assets are filesystem + document-JSON metadata; no-deletion policy). Phase 4 versioning migration therefore has no asset dependency.
 - Service does not take `adminId` (auth + audit live at the route, matching `photos.ts`); plan's `adminId` param intent preserved via route-level `ctx.admin.id` audit.
 - `import "server-only"` omitted from the service so `tsx --test` can resolve it (Next.js alias, not a real package); service is only imported by server API routes.
+
+---
+
+## Work-state checkpoint — Phase 2 visual-regression repair (2026-12-05)
+
+### Branch / HEAD
+- Branch `feature-adjustments`; HEAD `c4e42b902901c23e7f88b340e2baf01305dc3a31` (unchanged; no commits made).
+- Worktree was clean at start; 8 files modified, no commits/push.
+
+### Original visual defects (confirmed from source, not memory)
+- **Unit bug**: renderer divided every font size by 100 (treated as 0.01 mm). `front_name` stored raw `10.5` (px) and the compat overlay wrote `design.nameFontSize` (px) directly → name/validation text rendered ~0.1 mm (invisible). Validation-grid `cellStyle.fontSize` default `8` (raw) → same.
+- **Path scale bug**: path `d` coordinates are 0.01 mm but rendered in a mm viewBox → waves drawn 100× too large (huge overflow).
+- **Front geometry**: photo at (2,28,14,14) vs legacy (11.1,26.5,30.1,30.6); name y 29 vs 58.2; LRN y 42 vs 62.4; logo/signature/address positions wrong.
+- **Back geometry**: validation title y 46 vs 41.3; grid y 50 h 30 (overlapped principal sig) vs 45.7 h 17.6; principal sig y 69 vs 64.6; extra `back_grade_level` element not in legacy.
+- **Text**: single `<text>`, no wrapping/maxLines/ellipsis/width enforcement.
+- **Asset**: `resolveAsset()` returned a hardcoded demo logo for any key.
+- **Alignment**: legacy address lines + back emergency headers are start-anchored (no `textAnchor`); document had centered them.
+
+### Changes made
+- `src/lib/template-document.ts` — added `textFit: "natural" | "fit"` to text styles.
+- `src/lib/template-document/defaults.ts` — rewrote front/back geometry to legacy CSS/SVG values in 0.01 mm; added `px()` (CSS px → 0.01 mm) and used it for all legacy px font sizes; marked fixed school/address/level artwork `textFit:"fit"`; start-aligned address lines + back headers; bound level label to `grade_level` (restores required binding); removed `back_grade_level`; photo at legacy frame; validation grid 45.7/17.6.
+- `src/lib/template-document/compat.ts` — `nameFontSize` px → 0.01 mm via `pxToUnits`.
+- `src/components/id-card-document-renderer.tsx` — real text layout: `foreignObject` (wrap/line-clamp/ellipsis) for natural text, SVG `textLength`+`lengthAdjust` for fit text; path `scale(0.01)`; validation-grid unit math fixed (no mm/0.01 mm mixing) + legacy first-row flag; `resolveAsset()` → authenticated `/api/admin/template/assets/<key>`; photo frame always drawn (empty box matches legacy).
+- `src/components/id-card.tsx` — **production safety**: `IdCard` now defaults `legacy=true` and only uses the document path when `legacy={false}` AND a document is supplied.
+- `src/app/admin/(print)/print/[id]/page.tsx` — print output forced to `legacy` (no known-broken document render reaches newly printed IDs).
+- Tests updated: `tests/id-card-document-renderer.test.ts` (+ exact geometry/unit/textFit/pixel-structure assertions), `tests/template-document.test.ts` (textFit in helpers).
+
+### Tests executed (actual results)
+- `npm run typecheck` → exit 0.
+- `npm run lint` → exit 0 (0 errors, 5 pre-existing warnings).
+- `npm run build` → exit 0 (compiled successfully, static pages generated).
+- `npm run test:id-card-document-renderer` → 21 pass / 0 fail.
+- `test:template-document` (no npm script; `tsx --test`) → 36 pass / 0 fail.
+- `npm run test:id-card-preview` (no npm script; `tsx --test`) → 7 pass.
+- `npm run test:template-assets` → 13 pass.
+- `npm run test:print-pagination` (5), `test:print-review` (5), `test:print-progress-summary` (9) → all pass.
+- `npm run test:template-snapshot-integration` → **BLOCKED**: harness `drizzle-kit push` step fails (exit 1) on the isolated `sjaa_id_system_test` DB before any test runs; unrelated to rendering changes (template.ts untouched).
+
+### Browser QA / visual verification (genuine, executed)
+- Rendered real `ScaledIdCard` legacy vs document (sample + long data, front + back) to static HTML with the actual `globals.css`, screenshotted each card via Playwright, and ran a **sharp pixel diff** (objective, no human image viewing needed):
+  - sample front MAE 20.63 / 13.28% pixels differ; sample back MAE 29.98 / 16.8%; long front 22.64 / 14.36%; long back 30.77 / 17.44%.
+  - Front top-third (school-heading text region) diff highest (~27%); back mid-third (validation/contacts) ~26%.
+- **Conclusion: the document renderer does NOT yet reach pixel parity with the legacy card.** Remaining gaps: SVG-vs-HTML text rasterisation (textLength stretch, line-height/hinting), missing legacy back contact icons (UserRound/House/Phone), minor photo/signature box differences.
+- **Model limitation**: the assistant model cannot view images; verification was done via programmatic pixel diff + DOM/canvas geometry, not human side-by-side inspection.
+
+### Production safety status
+- Legacy renderer is the ACTIVE path for all preview and print. The improved document renderer is preserved but opt-in only. No known-broken document render can produce a newly printed student ID.
+
+### Phase status
+- **Phase 2 NOT complete** (renderer + visual-regression gates not passed).
+- **Phase 4 (versioning) / Phase 5 (visual editor) must NOT start.**
+- Next: continue document-renderer parity work (text rasterisation, back icons, photo/signature fidelity) and re-run the pixel-diff gate until MAE/percent-diff are negligible; only then flip the default back to the document renderer.

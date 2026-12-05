@@ -123,7 +123,7 @@ export default async function PrintBatchOutputPage({
               variant="front"
               template={template}
               document={templateDocument}
-              legacy={!templateDocument}
+              legacy
               {...cardProps(item)}
             />
           )),
@@ -135,7 +135,7 @@ export default async function PrintBatchOutputPage({
               variant="back"
               template={template}
               document={templateDocument}
-              legacy={!templateDocument}
+              legacy
               {...cardProps(item)}
             />
           )),
