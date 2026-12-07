@@ -1580,6 +1580,15 @@ a:hover > .sort-icon.is-asc { transform: rotate(180deg) translateY(2px); }
   }
   .qr-token-table .qr-action-select { width: 100%; }
 }
+
+/* QR page: when the lg grid splits but the admin sidebar shrinks usable width,
+   reduce the actions column min-width so the table doesn't overflow its container.
+   Scoped to the QR table only — no global .btn changes. */
+@media (max-width: 1024px) {
+  .qr-token-table .qr-token-manage { min-width: 120px; }
+  .qr-token-table .btn { white-space: normal; }
+  .qr-token-table .qr-action-select { min-width: 0; }
+}
 .tbl tbody tr:hover {
   background: color-mix(in srgb, var(--bg) 55%, var(--card));
 }

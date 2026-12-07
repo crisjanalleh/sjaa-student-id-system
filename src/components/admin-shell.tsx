@@ -90,6 +90,7 @@ export default function AdminShell({
   avatarDataUrl,
   csrfToken,
   initialUnread,
+  year,
   children,
 }: {
   fullName: string;
@@ -97,6 +98,7 @@ export default function AdminShell({
   avatarDataUrl: string | null;
   csrfToken: string;
   initialUnread: UnreadCounts;
+  year: string;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -498,8 +500,8 @@ export default function AdminShell({
             <span className="admin-footer-sep" aria-hidden>|</span>
             <span className="admin-footer-item admin-footer-address">{SCHOOL.address}</span>
             <span className="admin-footer-sep" aria-hidden>|</span>
-            <span className="admin-footer-item font-semibold text-[var(--ink)]" suppressHydrationWarning>
-              {new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", year: "numeric" }).format(new Date())}
+            <span className="admin-footer-item font-semibold text-[var(--ink)]">
+              {year}
             </span>
           </div>
         </footer>

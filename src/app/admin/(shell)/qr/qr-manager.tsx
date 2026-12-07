@@ -102,21 +102,24 @@ type TokenRow = {
 
 function statusOf(t: TokenRow): { key: string; cls: string } {
   if (t.revokedAt) return { key: "Revoked", cls: "badge-inactive" };
-  if (t.expiresAt && new Date(t.expiresAt).getTime() < Date.now())
+  if (t.expiresAt && new Date(t.expiresAt).getTime() < nowMs())
     return { key: "Expired", cls: "badge-expired" };
   return { key: "Active", cls: "badge-active" };
 }
 
+const RENDER_NOW_MS = Date.now();
+function nowMs(): number { return RENDER_NOW_MS; }
+
 function todayIso(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const manila = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" }));
+  return `${manila.getFullYear()}-${String(manila.getMonth() + 1).padStart(2, "0")}-${String(manila.getDate()).padStart(2, "0")}`;
 }
 
 function formatTokenDate(value: string): { date: string; time: string } {
   const date = new Date(value);
   return {
-    date: date.toLocaleDateString("en-PH", { month: "short", day: "2-digit", year: "numeric" }),
-    time: date.toLocaleTimeString("en-PH", { hour: "2-digit", minute: "2-digit" }),
+    date: date.toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "2-digit", year: "numeric" }),
+    time: date.toLocaleTimeString("en-PH", { timeZone: "Asia/Manila", hour: "2-digit", minute: "2-digit" }),
   };
 }
 

@@ -22,6 +22,7 @@ export default async function AdminShellLayout({ children }: { children: ReactNo
     : null;
 
   const unread = await getUnreadCounts(ctx.admin.id).catch(() => EMPTY_UNREAD);
+  const year = new Date().toLocaleString("en-US", { timeZone: "Asia/Manila", year: "numeric" });
 
   return (
     <AdminShell
@@ -30,6 +31,7 @@ export default async function AdminShellLayout({ children }: { children: ReactNo
       avatarDataUrl={avatarDataUrl}
       csrfToken={ctx.csrfToken}
       initialUnread={unread}
+      year={year}
     >
       {children}
     </AdminShell>

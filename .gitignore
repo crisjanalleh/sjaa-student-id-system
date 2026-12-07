@@ -25,3 +25,8 @@ pnpm-debug.log*
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Generated test artifacts
+/test-results/
+/playwright-report/
+/blob-report/
