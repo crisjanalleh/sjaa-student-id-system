@@ -128,7 +128,7 @@ export default function GlobalSearch() {
       </span>
 
       {showPanel && (
-        <div className="absolute right-0 z-40 mt-2 w-full min-w-[20rem] overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--card)] shadow-xl sm:min-w-[26rem]">
+        <div className="absolute right-0 z-40 mt-2 w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--card)] shadow-xl">
           <ul id={listId} role="listbox" aria-label="Search results" className="max-h-80 overflow-y-auto py-1.5">
             {results.map((r, i) => (
               <li

@@ -100,19 +100,18 @@ type TokenRow = {
   useCount: number;
 };
 
-function statusOf(t: TokenRow): { key: string; cls: string } {
+function statusOf(t: TokenRow, nowMs: number): { key: string; cls: string } {
   if (t.revokedAt) return { key: "Revoked", cls: "badge-inactive" };
-  if (t.expiresAt && new Date(t.expiresAt).getTime() < nowMs())
+  if (t.expiresAt && new Date(t.expiresAt).getTime() < nowMs)
     return { key: "Expired", cls: "badge-expired" };
   return { key: "Active", cls: "badge-active" };
 }
-
-const RENDER_NOW_MS = Date.now();
-function nowMs(): number { return RENDER_NOW_MS; }
-
-function todayIso(): string {
-  const manila = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" }));
-  return `${manila.getFullYear()}-${String(manila.getMonth() + 1).padStart(2, "0")}-${String(manila.getDate()).padStart(2, "0")}`;
+function todayIso(nowMs: number): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(nowMs));
+  const y = parts.find((p) => p.type === "year")!.value;
+  const m = parts.find((p) => p.type === "month")!.value;
+  const d = parts.find((p) => p.type === "day")!.value;
+  return `${y}-${m}-${d}`;
 }
 
 function formatTokenDate(value: string): { date: string; time: string } {
@@ -133,6 +132,7 @@ export default function QrManager({
   totalPages,
   schoolYears,
   school,
+  renderNowMs,
 }: {
   tokens: TokenRow[];
   csrfToken: string;
@@ -143,6 +143,7 @@ export default function QrManager({
   totalPages: number;
   schoolYears: string[];
   school: { name: string; address: string; motto: string };
+  renderNowMs: number;
 }) {
   const router = useRouter();
   const [label, setLabel] = useState(schoolYears[0] ?? "");
@@ -464,7 +465,7 @@ export default function QrManager({
                 required
                 value={expiresAt}
                 onValueChange={setExpiresAt}
-                min={todayIso()}
+                min={todayIso(renderNowMs)}
                 placeholder="Choose expiry date and time"
                 presets={[
                   { label: "+7 days", offsetDays: 7 },
@@ -474,9 +475,9 @@ export default function QrManager({
               />
               <p className="text-muted mt-1 text-[11px]">Students can no longer use the QR code after this date and time.</p>
             </div>
-            <button type="submit" className="btn btn-gold w-full" disabled={busy === "create"}>
+            <button type="submit" className="btn btn-gold w-full qr-generate-btn" disabled={busy === "create"}>
               {busy === "create" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <QrCode className="h-4 w-4" aria-hidden />}
-              Generate Application QR
+              Generate QR
             </button>
           </form>
         </section>
@@ -665,7 +666,7 @@ export default function QrManager({
               </thead>
               <tbody>
                 {tokens.map((t) => {
-                  const s = statusOf(t);
+                  const s = statusOf(t, renderNowMs);
                   const h = s.key === "Active" ? health[t.id] : undefined;
                   const showDetail = Boolean(h && (h.level !== "healthy" || openHealth === t.id));
                   return (

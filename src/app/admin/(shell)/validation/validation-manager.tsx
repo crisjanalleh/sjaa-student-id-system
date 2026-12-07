@@ -26,6 +26,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import SelectField from "@/components/select-field";
+import DateTimePicker from "@/components/date-time-picker";
 import SortIcon from "@/components/sort-icon";
 import { Modal } from "@/components/modal";
 import { readJsonResponse } from "@/lib/client-response";
@@ -642,12 +643,11 @@ export default function ValidationManager({
                     <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
                     <span>Start date</span>
                   </label>
-                  <input
+                  <DateTimePicker
                     id="term_start"
-                    className="inp w-full"
-                    type="date"
+                    mode="date"
                     value={createStartsOn}
-                    onChange={(event) => setCreateStartsOn(event.target.value)}
+                    onValueChange={setCreateStartsOn}
                     required
                   />
                 </div>
@@ -656,13 +656,12 @@ export default function ValidationManager({
                     <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
                     <span>End date</span>
                   </label>
-                  <input
+                  <DateTimePicker
                     id="term_end"
-                    className="inp w-full"
-                    type="date"
-                    min={createStartsOn || undefined}
+                    mode="date"
                     value={createEndsOn}
-                    onChange={(event) => setCreateEndsOn(event.target.value)}
+                    onValueChange={setCreateEndsOn}
+                    min={createStartsOn || undefined}
                     required
                   />
                 </div>

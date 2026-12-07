@@ -184,8 +184,8 @@ export default async function DashboardPage({
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <GlobalSearch />
-          <Link href="/admin/qr" className="btn btn-outline btn-sm">
-            <QrCode className="h-4 w-4" aria-hidden /> Generate Application QR
+          <Link href="/admin/qr" className="btn btn-gold btn-sm">
+            <QrCode className="h-4 w-4" aria-hidden /> Generate QR
           </Link>
         </div>
       </header>

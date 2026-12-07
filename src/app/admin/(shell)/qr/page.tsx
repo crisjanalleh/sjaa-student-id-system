@@ -99,7 +99,7 @@ export default async function QrPage({
       <QrManager tokens={serialized} csrfToken={ctx!.csrfToken} dateOrder={dateOrder}
         sortBy={sortBy}
         sortDir={sortDir}
-        page={page} totalPages={totalPages} schoolYears={schoolYears} school={{ name: SCHOOL.name, address: SCHOOL.address, motto: SCHOOL.motto }} />
+        page={page} totalPages={totalPages} schoolYears={schoolYears} school={{ name: SCHOOL.name, address: SCHOOL.address, motto: SCHOOL.motto }} renderNowMs={Date.now()} />
     </div>
   );
 }
