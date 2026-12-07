@@ -39,6 +39,9 @@ function createTestTextElement(overrides: Partial<TextElement> = {}): TextElemen
     lineHeight: 1.2,
     letterSpacing: 0,
     textFit: "natural",
+    textTransform: "none",
+    fontStyle: "normal",
+    whiteSpace: "normal",
     ...overrides,
   };
 }
@@ -65,6 +68,9 @@ function createTestDataBoundTextElement(overrides: Partial<DataBoundTextElement>
     letterSpacing: 0,
     truncation: "ellipsis",
     textFit: "natural",
+    textTransform: "none",
+    fontStyle: "normal",
+    whiteSpace: "normal",
     ...overrides,
   };
 }

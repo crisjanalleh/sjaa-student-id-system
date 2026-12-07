@@ -13,6 +13,7 @@ import type {
 import type { IdCardData } from "@/lib/id-card-data";
 import { isSeniorHigh, validationGridFor } from "@/lib/id-validation-grid";
 import type { AdminTemplateConfig, CardValidationSnapshot } from "@/db/schema";
+import { px, mm } from "@/lib/template-document/defaults";
 
 /**
  * Document renderer (Phase 2).
@@ -127,15 +128,38 @@ function textAnchor(textAlign: TextStyle["textAlign"]): "start" | "middle" | "en
 /**
  * Fixed-width text (textFit:"fit"): a single SVG line stretched/compressed to
  * exactly the element width, matching the legacy `textLength` artwork.
+ *
+ * The element's x/y/width define a bounding box in 0.01mm units. The SVG
+ * textAnchor determines which point of the text aligns with the x coordinate.
+ * For correct positioning:
+ * - start/left:   x = left edge of box
+ * - middle/center: x = left edge + half width
+ * - end/right:    x = left edge + full width
  */
 function renderFitText(element: TextStyle, content: string, key: string) {
+  const xMm = toMm(element.x);
+  const widthMm = toMm(element.width);
+  const anchor = textAnchor(element.textAlign);
+  const anchorX =
+    anchor === "start" ? xMm : anchor === "middle" ? xMm + widthMm / 2 : xMm + widthMm;
+
+  // Apply text-transform for "fit" text by transforming the content
+  const transformedContent =
+    element.textTransform === "uppercase"
+      ? content.toUpperCase()
+      : element.textTransform === "lowercase"
+      ? content.toLowerCase()
+      : element.textTransform === "capitalize"
+      ? content.replace(/\b\w/g, (c) => c.toUpperCase())
+      : content;
+
   return (
     <text
       key={key}
-      x={toMm(element.x)}
+      x={anchorX}
       y={toMm(element.y)}
-      textAnchor={textAnchor(element.textAlign)}
-      textLength={toMm(element.width)}
+      textAnchor={anchor}
+      textLength={widthMm}
       lengthAdjust="spacingAndGlyphs"
       transform={baseTransform(element).transform}
       opacity={baseTransform(element).opacity}
@@ -143,10 +167,11 @@ function renderFitText(element: TextStyle, content: string, key: string) {
       fontFamily={element.fontFamily}
       fontSize={`${toMm(element.fontSize)}mm`}
       fontWeight={element.fontWeight}
+      fontStyle={element.fontStyle}
       fill={element.color}
       letterSpacing={`${toMm(element.letterSpacing)}mm`}
     >
-      {content}
+      {transformedContent}
     </text>
   );
 }
@@ -166,14 +191,16 @@ function renderNaturalText(element: TextStyle, content: string, key: string) {
     fontFamily: element.fontFamily,
     fontSize: `${toMm(element.fontSize)}mm`,
     fontWeight: element.fontWeight,
+    fontStyle: element.fontStyle,
     color: element.color,
     textAlign: element.textAlign,
+    textTransform: element.textTransform,
     lineHeight: element.lineHeight,
     letterSpacing: `${toMm(element.letterSpacing)}mm`,
     overflow: "hidden",
     overflowWrap: "anywhere",
     wordBreak: "break-word",
-    whiteSpace: "pre-wrap",
+    whiteSpace: element.whiteSpace,
   };
 
   if (clamp) {
@@ -225,6 +252,11 @@ function renderElement(
   legacyValidationOutput: boolean,
   photoUrl?: string | null
 ): React.ReactNode {
+  // Emergency contact icons are only shown when template.enableEmergencyContact is true.
+  if (element.id.startsWith("back_emergency_icon_") && !template.showEmergencyContact) {
+    return null;
+  }
+
   switch (element.kind) {
     case "text":
       return renderText(element, element.content, element.id);
@@ -278,25 +310,58 @@ function renderElement(
       // Student photo: reproduce the legacy 0.9mm gold frame with the image
       // inset inside it (object-fit: cover, object-position: top). The frame is
       // drawn even when no photo is present, matching the legacy empty box.
+      // Empty state shows the legacy person-icon placeholder (14mm, #94A3B8).
+      // Legacy CSS uses border outside content box (box-sizing: content-box),
+      // so the 0.9mm border adds to the element dimensions.
+      // Element x,y,width,height = content box (30.1 x 30.6mm).
+      // Frame outer edge = content box + 0.9mm border on each side.
       if (element.id === "front_photo") {
         const x = toMm(element.x);
         const y = toMm(element.y);
         const w = toMm(element.width);
         const h = toMm(element.height);
-        const inset = 0.9;
+        const border = 0.9;
+        // Frame rect: outer edge at content box + border, stroke centered on that edge
+        const frameX = x - border;
+        const frameY = y - border;
+        const frameW = w + border * 2;
+        const frameH = h + border * 2;
+        // Content area = element content box (no inset)
+        const contentX = x;
+        const contentY = y;
+        const contentW = w;
+        const contentH = h;
+        // Legacy placeholder: 14mm person icon, centered in content area.
+        const placeholderSvg =
+          'data:image/svg+xml,' +
+          encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#94A3B8"><path d="M12 12c2.7 0 4.9-2.2 4.9-4.9S14.7 2.2 12 2.2 7.1 4.4 7.1 7.1 9.3 12 12 12zm0 2.4c-3.3 0-9.8 1.7-9.8 4.9v2.5h19.6v-2.5c0-3.2-6.5-4.9-9.8-4.9z"/></svg>'
+          );
+        const placeholderSize = 14;
+        const placeholderX = contentX + (contentW - placeholderSize) / 2;
+        const placeholderY = contentY + (contentH - placeholderSize) / 2;
         return (
           <g key={element.id} opacity={baseTransform(element).opacity} visibility={baseTransform(element).visibility}>
-            <rect x={x} y={y} width={w} height={h} fill="#ffffff" stroke="#f3d533" strokeWidth={inset} />
+            <rect x={frameX} y={frameY} width={frameW} height={frameH} fill="#ffffff" stroke="#f3d533" strokeWidth={border} />
             {src ? (
               <image
-                x={x + inset}
-                y={y + inset}
-                width={Math.max(0, w - inset * 2)}
-                height={Math.max(0, h - inset * 2)}
+                x={contentX}
+                y={contentY}
+                width={contentW}
+                height={contentH}
                 preserveAspectRatio="xMidYMin slice"
                 href={src}
               />
-            ) : null}
+            ) : (
+              <image
+                x={placeholderX}
+                y={placeholderY}
+                width={placeholderSize}
+                height={placeholderSize}
+                preserveAspectRatio="xMidYMid meet"
+                href={placeholderSvg}
+              />
+            )}
           </g>
         );
       }
@@ -399,12 +464,24 @@ function renderValidationGrid(
 ): React.ReactNode {
   // All geometry is computed in millimetres (SVG user units); document values
   // are converted once via toMm. No expression mixes 0.01 mm and mm.
+  // Legacy validation grid dimensions (from CSS):
+  // - Table height: 17.6mm (element.height)
+  // - Header row height: 5.6mm fixed
+  // - First column width: 19mm fixed
+  // - Other columns: split remaining evenly
+  // - Border: 0.35mm #2b6cb0 (legacy uses #2b6cb0, not #5d90c6)
+  // - Header background: #d3e5f6
+  // - Header font: 6px, Arial, bold, centered
+  // - Body font: cellStyle.fontSize (9px), Arial, bold, centered
   const x = toMm(element.x);
   const y = toMm(element.y);
   const width = toMm(element.width);
   const height = toMm(element.height);
   const cell = element.cellStyle;
-  const cellFont = `${toMm(cell.fontSize)}mm`;
+  const bodyFont = `${toMm(cell.fontSize)}mm`;
+  const headerFont = `${toMm(px(6))}mm`; // Legacy header uses 6px
+  const borderColor = "#2b6cb0";
+  const headerBg = "#d3e5f6";
 
   const { rows: validationRows } = validationGridFor(
     template.schoolYear,
@@ -418,11 +495,11 @@ function renderValidationGrid(
   }
 
   const rowCount = validationRows.length;
-  const headerHeight = height * 0.26;
+  const headerHeight = 5.6; // Fixed legacy header height
   const bodyHeight = height - headerHeight;
   const rowHeight = rowCount > 0 ? bodyHeight / rowCount : bodyHeight;
   // Legacy first column is 19mm of a 48.1mm grid; the rest split evenly.
-  const firstColWidth = Math.min(19, width * 0.42);
+  const firstColWidth = 19;
   const otherColWidth = (width - firstColWidth) / 2;
   const colX = (colIndex: number) =>
     colIndex === 0 ? x : x + firstColWidth + (colIndex - 1) * otherColWidth;
@@ -436,20 +513,32 @@ function renderValidationGrid(
 
   return (
     <g key={element.id} visibility={baseTransform(element).visibility} opacity={baseTransform(element).opacity}>
-      {/* Header row */}
-      <rect x={x} y={y} width={width} height={headerHeight} fill="#d3e5f6" stroke="#5d90c6" strokeWidth={0.35} />
-      {["", "1st Sem", "2nd Sem"].map((label, colIndex) => (
-        <rect
-          key={`hdr-${colIndex}`}
-          x={colX(colIndex)}
-          y={y}
-          width={colWidth(colIndex)}
-          height={headerHeight}
-          fill="none"
-          stroke="#5d90c6"
+      {/* Outer frame */}
+      <rect x={x} y={y} width={width} height={height} fill="none" stroke={borderColor} strokeWidth={0.35} />
+      
+      {/* Header background */}
+      <rect x={x} y={y} width={width} height={headerHeight} fill={headerBg} />
+      
+      {/* Vertical grid lines (internal) */}
+      <line x1={x + firstColWidth} y1={y} x2={x + firstColWidth} y2={y + height} stroke={borderColor} strokeWidth={0.35} />
+      <line x1={x + firstColWidth + otherColWidth} y1={y} x2={x + firstColWidth + otherColWidth} y2={y + height} stroke={borderColor} strokeWidth={0.35} />
+      
+      {/* Horizontal grid lines (internal) - header/body separator */}
+      <line x1={x} y1={y + headerHeight} x2={x + width} y2={y + headerHeight} stroke={borderColor} strokeWidth={0.35} />
+      {/* Body row separators */}
+      {validationRows.slice(0, -1).map((_, rowIndex) => (
+        <line
+          key={`h-sep-${rowIndex}`}
+          x1={x}
+          y1={y + headerHeight + (rowIndex + 1) * rowHeight}
+          x2={x + width}
+          y2={y + headerHeight + (rowIndex + 1) * rowHeight}
+          stroke={borderColor}
           strokeWidth={0.35}
         />
       ))}
+
+      {/* Header cells text */}
       {["", "1st Sem", "2nd Sem"].map((label, colIndex) => (
         <text
           key={`hdr-text-${colIndex}`}
@@ -457,7 +546,7 @@ function renderValidationGrid(
           y={y + headerHeight * 0.68}
           textAnchor="middle"
           fontFamily={cell.fontFamily}
-          fontSize={cellFont}
+          fontSize={headerFont}
           fontWeight={900}
           fill={cell.color}
         >
@@ -465,31 +554,18 @@ function renderValidationGrid(
         </text>
       ))}
 
-      {/* Body rows */}
+      {/* Body rows text and marks */}
       {validationRows.map((row, rowIndex) => {
         const rowY = y + headerHeight + rowIndex * rowHeight;
         const marks = [true, row.firstSemester, row.secondSemester];
         return (
           <g key={`row-${rowIndex}`}>
-            <rect x={x} y={rowY} width={width} height={rowHeight} fill="none" stroke="#5d90c6" strokeWidth={0.35} />
-            {marks.map((marked, colIndex) => (
-              <rect
-                key={`cell-${colIndex}`}
-                x={colX(colIndex)}
-                y={rowY}
-                width={colWidth(colIndex)}
-                height={rowHeight}
-                fill="none"
-                stroke="#5d90c6"
-                strokeWidth={0.35}
-              />
-            ))}
             <text
               x={x + firstColWidth * 0.5}
               y={rowY + rowHeight * 0.7}
               textAnchor="middle"
               fontFamily={cell.fontFamily}
-              fontSize={cellFont}
+              fontSize={bodyFont}
               fontWeight={900}
               fill={cell.color}
             >

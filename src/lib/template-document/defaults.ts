@@ -74,6 +74,9 @@ function createTextElement(
     lineHeight: options.lineHeight ?? 1.2,
     letterSpacing: options.letterSpacing ?? 0,
     textFit: options.textFit ?? "natural",
+    textTransform: options.textTransform ?? "none",
+    fontStyle: options.fontStyle ?? "normal",
+    whiteSpace: options.whiteSpace ?? "normal",
   };
 }
 
@@ -160,6 +163,9 @@ function createDataBoundTextElement(
     lineHeight: options.lineHeight ?? 1.2,
     letterSpacing: options.letterSpacing ?? 0,
     textFit: options.textFit ?? "natural",
+    textTransform: options.textTransform ?? "none",
+    fontStyle: options.fontStyle ?? "normal",
+    whiteSpace: options.whiteSpace ?? "normal",
     maxLines: options.maxLines,
     truncation: options.truncation ?? "ellipsis",
   };
@@ -224,7 +230,7 @@ function createValidationGridElement(
 
 const MM_TO_UNITS = 100;
 
-function mm(x: number): number {
+export function mm(x: number): number {
   return Math.round(x * MM_TO_UNITS);
 }
 
@@ -239,7 +245,7 @@ function mm(x: number): number {
  */
 const PX_TO_UNITS = (25.4 / 96) * MM_TO_UNITS;
 
-function px(x: number): number {
+export function px(x: number): number {
   return Math.round(x * PX_TO_UNITS);
 }
 
@@ -304,47 +310,49 @@ function createFrontFace(): FaceDocument {
   // School headings, tagline and address lines are fixed-width artwork in the
   // legacy SVG (textLength + lengthAdjust). They use textFit:"fit" so the
   // renderer reproduces the exact width instead of letting them expand.
+  // Legacy uses textAnchor="start" (left-aligned) for all textLength elements.
+  // y coordinates are SVG baseline positions (matching legacy SVG text y attribute).
   elements.push(
-    createTextElement("front_school_name_1", "SAN JOSE ADVENTIST", mm(13.1), mm(8.9), mm(38.3), mm(5), {
+    createTextElement("front_school_name_1", "SAN JOSE ADVENTIST", mm(13.1), mm(5.7), mm(38.3), mm(5), {
       zIndex: 10,
       fontFamily: FONT_STACKS.sans,
       fontSize: mm(3.7),
       fontWeight: 900,
       color: COLORS.gold,
-      textAlign: "center",
+      textAlign: "left",
       textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("front_school_name_2", "ACADEMY INC.", mm(19.1), mm(12.2), mm(26.8), mm(4), {
+    createTextElement("front_school_name_2", "ACADEMY INC.", mm(19.1), mm(9.4), mm(26.8), mm(4), {
       zIndex: 10,
       fontFamily: FONT_STACKS.sans,
       fontSize: mm(3.7),
       fontWeight: 900,
       color: COLORS.gold,
-      textAlign: "center",
+      textAlign: "left",
       textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("front_tagline", '"The school that trains for service."', mm(13.3), mm(15.2), mm(37.5), mm(4), {
+    createTextElement("front_tagline", '"The school that trains for service."', mm(13.3), mm(12.7), mm(37.5), mm(4), {
       zIndex: 10,
       fontFamily: FONT_STACKS.script,
       fontSize: mm(2.9),
       fontWeight: 700,
       color: "#c8372d",
-      textAlign: "center",
+      textAlign: "left",
       textFit: "fit",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("front_address_1", "V. Mariano St., San Roque 2, San Jose, Occ. Mindoro", mm(2.6), mm(18.9), mm(47), mm(3), {
+    createTextElement("front_address_1", "V. Mariano St., San Roque 2, San Jose, Occ. Mindoro", mm(2.6), mm(16.3), mm(47), mm(3), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.45),
@@ -357,7 +365,7 @@ function createFrontFace(): FaceDocument {
   );
 
   elements.push(
-    createTextElement("front_address_2", "Tel. No.: (043) 491 - 2579", mm(15.5), mm(21.0), mm(21.6), mm(2.5), {
+    createTextElement("front_address_2", "Tel. No.: (043) 491 - 2579", mm(15.5), mm(18.5), mm(21.6), mm(2.5), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.45),
@@ -370,7 +378,7 @@ function createFrontFace(): FaceDocument {
   );
 
   elements.push(
-    createTextElement("front_address_3", "Email Address: sjaa_sjaes@yahoo.com", mm(8.8), mm(23.2), mm(34.6), mm(2.5), {
+    createTextElement("front_address_3", "Email Address: sjaa_sjaes@yahoo.com", mm(8.8), mm(20.8), mm(34.6), mm(2.5), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.45),
@@ -383,7 +391,7 @@ function createFrontFace(): FaceDocument {
   );
 
   elements.push(
-    createDataBoundTextElement("front_level_label", "grade_level", mm(6), mm(30.3), mm(42.2), mm(5), {
+    createDataBoundTextElement("front_level_label", "grade_level", mm(6.4), mm(25.8), mm(42.2), mm(5), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(4),
@@ -432,6 +440,7 @@ function createFrontFace(): FaceDocument {
       lineHeight: 1.05,
       maxLines: 2,
       truncation: "ellipsis",
+      textTransform: "uppercase",
       locked: false,
     })
   );
@@ -459,6 +468,7 @@ function createFrontFace(): FaceDocument {
       fontWeight: 700,
       color: COLORS.blue,
       textAlign: "left",
+      letterSpacing: mm(0.35),
       locked: false,
     })
   );
@@ -481,6 +491,7 @@ function createFrontFace(): FaceDocument {
       fontWeight: 700,
       color: "#1a1a1a",
       textAlign: "center",
+      fontStyle: "italic",
       locked: true,
     })
   );
@@ -558,20 +569,21 @@ function createBackFace(): FaceDocument {
   );
 
   elements.push(
-    createTextElement("back_esc_text", "ESC", mm(44.2), mm(11.3), mm(9), mm(5), {
+    createTextElement("back_esc_text", "ESC", mm(44.2), mm(9.9), mm(9), mm(5), {
       zIndex: 11,
       fontFamily: "Arial, sans-serif",
       fontSize: mm(4.2),
       fontWeight: 900,
       color: COLORS.validationBlue,
       textAlign: "center",
-      textFit: "fit",
+      textFit: "natural",
+      fontStyle: "italic",
       locked: true,
     })
   );
 
   elements.push(
-    createTextElement("back_emergency_header_1", "In case of emergency or loss of this", mm(4), mm(19.3), mm(47.8), mm(4), {
+    createTextElement("back_emergency_header_1", "In case of emergency or loss of this", mm(4), mm(16.7), mm(47.8), mm(4), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.9),
@@ -584,7 +596,7 @@ function createBackFace(): FaceDocument {
   );
 
   elements.push(
-    createTextElement("back_emergency_header_2", "School ID, PLEASE CONTACT:", mm(7.7), mm(23.1), mm(39.9), mm(4), {
+    createTextElement("back_emergency_header_2", "School ID, PLEASE CONTACT:", mm(7.7), mm(20.5), mm(39.9), mm(4), {
       zIndex: 10,
       fontFamily: FONT_STACKS.serif,
       fontSize: mm(2.9),
@@ -642,6 +654,80 @@ function createBackFace(): FaceDocument {
     })
   );
 
+  // Emergency contact icons: legacy renders lucide icons (UserRound, House, Phone)
+  // inside a 5.6mm circle with 0.3mm #222222 border and 1mm padding.
+  // Icon content area is 3.6mm; paths scaled from 24x24 viewBox by factor 15.
+  // These are conditionally rendered based on template.showEmergencyContact.
+  // Name icon (UserRound): circle head + body path
+  elements.push(
+    createShapeElement("back_emergency_icon_name_border", "ellipse", mm(2), mm(22.2), mm(5.6), mm(5.6), {
+      zIndex: 15,
+      stroke: "#222222",
+      strokeWidth: mm(0.3),
+      locked: true,
+    })
+  );
+  elements.push(
+    createPathElement("back_emergency_icon_name_head", "M180 120a75 75 0 1 0 0.001 0", mm(3), mm(23.2), {
+      zIndex: 16,
+      stroke: "#222222",
+      strokeWidth: 23,
+      locked: true,
+    })
+  );
+  elements.push(
+    createPathElement("back_emergency_icon_name_body", "M300 315a120 120 0 0 0-240 0", mm(3), mm(23.2), {
+      zIndex: 16,
+      stroke: "#222222",
+      strokeWidth: 23,
+      locked: true,
+    })
+  );
+
+  // Address icon (House): two paths
+  elements.push(
+    createShapeElement("back_emergency_icon_address_border", "ellipse", mm(2), mm(28.6), mm(5.6), mm(5.6), {
+      zIndex: 15,
+      stroke: "#222222",
+      strokeWidth: mm(0.3),
+      locked: true,
+    })
+  );
+  elements.push(
+    createPathElement("back_emergency_icon_address_roof", "M225 315v-120a15 15 0 0 0-15-15h-60a15 15 0 0 0-15 15v120", mm(3), mm(29.6), {
+      zIndex: 16,
+      stroke: "#222222",
+      strokeWidth: 23,
+      locked: true,
+    })
+  );
+  elements.push(
+    createPathElement("back_emergency_icon_address_house", "M45 150a30 30 0 0 1 10.635-22.92l105-90a30 30 0 0 1 38.73 0l105 90a30 30 0 0 1 10.635 22.92v135a30 30 0 0 1-30 30h-30a30 30 0 0 1-30-30z", mm(3), mm(29.6), {
+      zIndex: 16,
+      stroke: "#222222",
+      strokeWidth: 23,
+      locked: true,
+    })
+  );
+
+  // Phone icon (Phone): single complex path
+  elements.push(
+    createShapeElement("back_emergency_icon_phone_border", "ellipse", mm(2), mm(34.8), mm(5.6), mm(5.6), {
+      zIndex: 15,
+      stroke: "#222222",
+      strokeWidth: mm(0.3),
+      locked: true,
+    })
+  );
+  elements.push(
+    createPathElement("back_emergency_icon_phone", "M207.48 248.52a15 15 0 0 0 18.195-.4545l.5325-.6975A30 30 0 0 1 255 225h45a30 30 0 0 1 30 30v45a30 30 0 0 1-30 30A270 270 0 0 1 30 60a30 30 0 0 1 30-30h45a30 30 0 0 1 30 30v45a30 30 0 0 1-12 24l-.7025.265a15 15 0 0 0-.438 18.495A210 210 0 0 0 303.36 344.28", mm(3), mm(35.8), {
+      zIndex: 16,
+      stroke: "#222222",
+      strokeWidth: 23,
+      locked: true,
+    })
+  );
+
   // NOTE: the legacy portrait back has NO grade-level element. The previous
   // document added one at y 44mm that overlapped the validation block; it has
   // been removed to match the legacy layout.
@@ -692,6 +778,7 @@ function createBackFace(): FaceDocument {
       color: COLORS.blue,
       textAlign: "center",
       lineHeight: 1.05,
+      textTransform: "uppercase",
       locked: false,
     })
   );
@@ -702,7 +789,7 @@ function createBackFace(): FaceDocument {
       fontFamily: "Arial, sans-serif",
       fontSize: px(6),
       fontWeight: 700,
-      color: COLORS.darkBlue,
+      color: "#64748B",
       textAlign: "center",
       locked: false,
     })

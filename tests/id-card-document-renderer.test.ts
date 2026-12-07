@@ -400,7 +400,8 @@ test("units - fixed-width school artwork uses textFit fit", () => {
   assert.ok(name1 && name1.kind === "text");
   if (name1.kind === "text") {
     assert.equal(name1.textFit, "fit");
-    assert.equal(name1.textAlign, "center");
+    // Legacy uses textAnchor="start" (left-aligned) for all textLength artwork.
+    assert.equal(name1.textAlign, "left");
   }
 });
 

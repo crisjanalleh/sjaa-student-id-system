@@ -100,6 +100,9 @@ const TextStyleSchema = z.object({
   textAlign: z.enum(["left", "center", "right", "justify"]).default("left"),
   lineHeight: z.number().finite().positive().default(1.2),
   letterSpacing: z.number().finite().default(0),
+  textTransform: z.enum(["none", "uppercase", "lowercase", "capitalize"]).default("none"),
+  fontStyle: z.enum(["normal", "italic", "oblique"]).default("normal"),
+  whiteSpace: z.enum(["normal", "nowrap", "pre", "pre-wrap", "pre-line"]).default("normal"),
   /**
    * Text-fit policy.
    * - "natural" (default): the text wraps inside the element box, honouring
