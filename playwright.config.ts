@@ -9,7 +9,7 @@ export default defineConfig({
   workers: 1,
   reporter: "list",
   use: {
-    baseURL: "http://localhost:3000",
+    baseURL: "http://localhost:3001",
     trace: "on-first-retry",
     viewport: { width: 1200, height: 900 },
     deviceScaleFactor: 2,
@@ -23,8 +23,13 @@ export default defineConfig({
   ],
   webServer: {
     command: "npm run dev:local",
-    url: "http://localhost:3000",
-    reuseExistingServer: !process.env.CI,
+    url: "http://localhost:3001",
+    reuseExistingServer: false,
     timeout: 120000,
+    env: {
+      PORT: "3001",
+      DATABASE_URL: process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? "",
+      TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? "",
+    },
   },
 });

@@ -32,9 +32,14 @@ function display(p: Parts, withTime: boolean): string {
 
 const dayKey = (y: number, m: number, d: number) => y * 10000 + m * 100 + d;
 
+function todayPartsFrom(date: Date): Parts {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(date);
+  const get = (type: string) => parts.find((p) => p.type === type)!.value;
+  return { y: +get("year"), m: +get("month"), d: +get("day"), h: +get("hour"), min: +get("minute") };
+}
+
 function todayParts(): Parts {
-  const now = new Date();
-  return { y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate(), h: now.getHours(), min: now.getMinutes() };
+  return todayPartsFrom(new Date());
 }
 
 type PickerProps = {
@@ -167,10 +172,10 @@ export default function DateTimePicker({
   }
 
   function applyPreset(preset: DatePreset) {
-    const date = new Date();
-    date.setDate(date.getDate() + preset.offsetDays);
+    const base = todayParts();
+    const utc = new Date(Date.UTC(base.y, base.m - 1, base.d + preset.offsetDays));
     const [dh, dm] = defaultTime.split(":").map(Number);
-    const next = { y: date.getFullYear(), m: date.getMonth() + 1, d: date.getDate(), h: withTime ? dh : 0, min: withTime ? dm : 0 };
+    const next = { y: utc.getUTCFullYear(), m: utc.getUTCMonth() + 1, d: utc.getUTCDate(), h: withTime ? dh : 0, min: withTime ? dm : 0 };
     commit(serialize(next, withTime));
     setView({ y: next.y, m: next.m });
   }
