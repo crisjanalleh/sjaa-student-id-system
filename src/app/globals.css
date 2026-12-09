@@ -484,6 +484,16 @@ textarea.inp {
   color: var(--muted);
 }
 
+/* Prevent iOS Safari from auto-zooming into the student application form inputs.
+   iOS zooms into any focusable element whose computed font-size is below 16px.
+   Keep this scoped to the application form so the rest of the UI is unchanged. */
+.application-form .inp,
+.application-form select.inp,
+.application-form textarea.inp {
+  font-size: 16px;
+  touch-action: manipulation;
+}
+
 .inp[aria-invalid="true"] {
   border-color: var(--danger);
 }

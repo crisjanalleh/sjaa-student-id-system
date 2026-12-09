@@ -17,7 +17,6 @@ import {
   TriangleAlert,
   UserRound,
   X,
-  ZoomIn,
 } from "lucide-react";
 import {
   useCallback,
@@ -94,7 +93,28 @@ function CropModal({
   const [scale, setScale] = useState(1);
   const [minScale, setMinScale] = useState(1);
   const [pos, setPos] = useState({ x: 0, y: 0 });
-  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinch = useRef<{
+    initialDist: number;
+    initialScale: number;
+    startPos: { x: number; y: number };
+    center: { x: number; y: number };
+  } | null>(null);
+  const drag = useRef<{ startPos: { x: number; y: number }; startPointer: { x: number; y: number } } | null>(null);
+
+  const canvasPos = useCallback(
+    (clientX: number, clientY: number) => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect) return { x: clientX, y: clientY };
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    },
+    [],
+  );
+
+  const clampScale = useCallback(
+    (s: number) => Math.max(minScale, Math.min(minScale * 4, s)),
+    [minScale],
+  );
 
   const clamp = useCallback(
     (p: { x: number; y: number }, s: number) => {
@@ -105,6 +125,17 @@ function CropModal({
       return {
         x: Math.min(0, Math.max(CROP_W - w, p.x)),
         y: Math.min(0, Math.max(CROP_H - h, p.y)),
+      };
+    },
+    [],
+  );
+
+  // Zooms around canvas point (cx, cy) so that point stays pinned under the finger/cursor.
+  const zoomAround = useCallback(
+    (startPos: { x: number; y: number }, startScale: number, cx: number, cy: number, nextScale: number) => {
+      return {
+        x: cx - (nextScale / startScale) * (cx - startPos.x),
+        y: cy - (nextScale / startScale) * (cy - startPos.y),
       };
     },
     [],
@@ -184,46 +215,98 @@ function CropModal({
             ref={canvasRef}
             width={CROP_W}
             height={CROP_H}
-            className="touch-none rounded-md"
-            style={{ cursor: "grab", maxWidth: "100%" }}
+            className="rounded-md"
+            style={{ cursor: "grab", maxWidth: "100%", touchAction: "none" }}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
-              drag.current = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y };
+              const p = canvasPos(e.clientX, e.clientY);
+              const count = pointers.current.size;
+              pointers.current.set(e.pointerId, { x: p.x, y: p.y });
+              if (count === 1) {
+                // Two pointers now down -> start pinch
+                const ids = Array.from(pointers.current.values());
+                const dx = ids[1].x - ids[0].x;
+                const dy = ids[1].y - ids[0].y;
+                pinch.current = {
+                  initialDist: Math.hypot(dx, dy),
+                  initialScale: scale,
+                  startPos: pos,
+                  center: { x: (ids[0].x + ids[1].x) / 2, y: (ids[0].y + ids[1].y) / 2 },
+                };
+              } else {
+                // Single pointer -> start drag
+                drag.current = { startPos: pos, startPointer: p };
+              }
             }}
             onPointerMove={(e) => {
-              if (!drag.current) return;
-              setPos(
-                clamp(
-                  {
-                    x: drag.current.px + (e.clientX - drag.current.x),
-                    y: drag.current.py + (e.clientY - drag.current.y),
-                  },
-                  scale,
-                ),
-              );
+              const p = canvasPos(e.clientX, e.clientY);
+              pointers.current.set(e.pointerId, { x: p.x, y: p.y });
+              if (pinch.current) {
+                // Pinch zoom
+                const ids = Array.from(pointers.current.values());
+                if (ids.length >= 2) {
+                  const dx = ids[1].x - ids[0].x;
+                  const dy = ids[1].y - ids[0].y;
+                  const dist = Math.hypot(dx, dy);
+                  if (dist > 0 && pinch.current.initialDist > 0) {
+                    const nextScale = clampScale(
+                      pinch.current.initialScale * (dist / pinch.current.initialDist),
+                    );
+                    setScale(nextScale);
+                    setPos(
+                      zoomAround(
+                        pinch.current.startPos,
+                        pinch.current.initialScale,
+                        pinch.current.center.x,
+                        pinch.current.center.y,
+                        nextScale,
+                      ),
+                    );
+                  }
+                }
+              } else if (drag.current) {
+                // Drag/pan
+                setPos(
+                  clamp(
+                    {
+                      x: drag.current.startPos.x + (p.x - drag.current.startPointer.x),
+                      y: drag.current.startPos.y + (p.y - drag.current.startPointer.y),
+                    },
+                    scale,
+                  ),
+                );
+              }
             }}
-            onPointerUp={() => (drag.current = null)}
-            onPointerCancel={() => (drag.current = null)}
+            onPointerUp={(e) => {
+              pointers.current.delete(e.pointerId);
+              if (pointers.current.size < 2) pinch.current = null;
+              drag.current = null;
+            }}
+            onPointerCancel={(e) => {
+              pointers.current.delete(e.pointerId);
+              if (pointers.current.size < 2) pinch.current = null;
+              drag.current = null;
+            }}
+            onPointerLeave={(e) => {
+              pointers.current.delete(e.pointerId);
+              if (pointers.current.size < 2) pinch.current = null;
+              drag.current = null;
+            }}
+            onWheel={(e) => {
+              e.preventDefault();
+              const p = canvasPos(e.clientX, e.clientY);
+              const factor = e.deltaY < 0 ? 1.1 : 0.9;
+              const nextScale = clampScale(scale * factor);
+              if (nextScale !== scale) {
+                setScale(nextScale);
+                setPos(zoomAround(pos, scale, p.x, p.y, nextScale));
+              }
+            }}
           />
         </div>
-        <label className="mt-3 flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--muted)" }}>
-          <ZoomIn className="h-4 w-4" aria-hidden />
-          Zoom
-          <input
-            type="range"
-            min={minScale}
-            max={minScale * 3}
-            step={0.01}
-            value={scale}
-            onChange={(e) => {
-              const s = Number(e.target.value);
-              setScale(s);
-              setPos((p) => clamp(p, s));
-            }}
-            className="w-full"
-            aria-label="Zoom photo"
-          />
-        </label>
+        <p className="mt-3 text-center text-xs" style={{ color: "var(--muted)" }}>
+          Pinch to zoom · Drag to move · Scroll wheel to zoom (desktop)
+        </p>
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" className="btn btn-outline" onClick={requestClose}>
             Cancel
@@ -370,7 +453,21 @@ export default function ApplyForm({
   privacyNotice: string;
   schoolName: string;
 }) {
-  const [values, setValues] = useState(EMPTY_VALUES);
+  const draftKey = "sjaa_apply_draft:" + csrfToken;
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    try {
+      const raw = sessionStorage.getItem(draftKey);
+      if (raw) {
+        const draft = JSON.parse(raw);
+        if (draft && typeof draft === "object" && !Array.isArray(draft)) {
+          return { ...EMPTY_VALUES, ...draft };
+        }
+      }
+    } catch {
+      /* ignore malformed draft */
+    }
+    return EMPTY_VALUES;
+  });
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState("");
@@ -382,6 +479,7 @@ export default function ApplyForm({
   const [signature, setSignature] = useState("");
   const [cropSrc, setCropSrc] = useState("");
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [formError, setFormError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewUrls = useRef(new Set<string>());
   const submissionInFlight = useRef(false);
@@ -443,6 +541,29 @@ export default function ApplyForm({
 
   const isShs = values.gradeLevel === "Grade 11" || values.gradeLevel === "Grade 12";
 
+  // Persist values as the student types (debounced). Cleared on submit/expiry.
+  useEffect(() => {
+    if (successCode) return;
+    const id = setTimeout(() => {
+      try {
+        sessionStorage.setItem(draftKey, JSON.stringify(values));
+      } catch {
+        /* quota full: draft simply isn't persisted this tick */
+      }
+    }, 800);
+    return () => clearTimeout(id);
+  }, [values, draftKey, successCode]);
+
+  useEffect(() => {
+    if (idleState === "expired") {
+      try {
+        sessionStorage.removeItem(draftKey);
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [idleState, draftKey]);
+
   const set = (name: string) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const value = e.target.value;
     setValues((v) =>
@@ -457,6 +578,7 @@ export default function ApplyForm({
       if (name === "gradeLevel") delete next.trackStrand;
       return next;
     });
+    if (formError) setFormError("");
   };
 
   const pickFile = (e: ChangeEvent<HTMLInputElement>) => {
@@ -511,12 +633,18 @@ export default function ApplyForm({
     setValues(EMPTY_VALUES);
     setErrors({});
     setServerError("");
+    setFormError("");
     setSuccessCode("");
     setSuccessDate("");
     setReceiptMessage("");
     clearPhoto();
     closeCrop();
     clearStudentSignature();
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch {
+      /* ignore */
+    }
   };
 
   const clearStudentSignature = () => {
@@ -542,6 +670,28 @@ export default function ApplyForm({
     if (submitting || submissionInFlight.current) return;
     setServerError("");
     setErrors({});
+    setFormError("");
+
+    // One message for the whole form when required fields are still empty,
+    // instead of per-field warning texts.
+    const REQUIRED: (keyof typeof EMPTY_VALUES)[] = [
+      "studentIdNumber",
+      "firstName",
+      "lastName",
+      "address",
+      "gradeLevel",
+      "email",
+      "emergencyContactName",
+      "emergencyContactPhone",
+      "consent",
+    ] as const;
+    const missing = REQUIRED.find((name) => !String(values[name] ?? "").trim());
+    if (missing) {
+      setFormError("Please complete all the required fields before you submit.");
+      document.getElementById(`f_${missing}`)?.focus();
+      return;
+    }
+
     const formatErrors: FieldErrors = {};
     for (const name of ["email", "contactNumber", "emergencyContactPhone"] as const) {
       if (name === "contactNumber" && !values[name].trim()) continue;
@@ -593,6 +743,11 @@ export default function ApplyForm({
       if (res.status === 201 && data.ok) {
         setSuccessCode(data.applicationCode);
         setSuccessDate(data.submittedAt);
+        try {
+          sessionStorage.removeItem(draftKey);
+        } catch {
+          /* ignore */
+        }
         return;
       }
       if ("errors" in data && data.errors) {
@@ -778,6 +933,17 @@ export default function ApplyForm({
           </ol>
         </section>
       </div>
+
+      {formError && (
+        <div
+          className="mb-5 flex items-start gap-2 rounded-md border px-4 py-3 text-sm"
+          style={{ borderColor: "var(--danger)", background: "color-mix(in srgb, var(--danger) 8%, var(--card))" }}
+          role="alert"
+        >
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--danger)" }} aria-hidden />
+          <span>{formError}</span>
+        </div>
+      )}
 
       {serverError && (
         <div

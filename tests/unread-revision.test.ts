@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createCrossTabPort,
   createUnreadCoordinator,
   type CrossTabPort,
 } from "../src/lib/unread-revision";
@@ -154,6 +155,19 @@ test("cross-tab port broadcasts only the section name and notifies subscribers",
   a.close();
   b.close();
   assert.deepEqual(received, ["notifications"]);
+});
+
+test("cross-tab port: post does not throw and close is idempotent after the channel is closed", () => {
+  const port = createCrossTabPort();
+  // Broadcasting on an open channel works.
+  port.post("notifications");
+  // Closing the channel must not throw.
+  port.close();
+  // Posting after close must be a silent no-op, never throwing.
+  port.post("notifications");
+  // Closing again must be idempotent and not throw.
+  port.close();
+  port.close();
 });
 
 test("deferred: poll resolves after mark succeeds is rejected (real async order)", async () => {

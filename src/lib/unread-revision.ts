@@ -185,17 +185,27 @@ export function createCrossTabPort(channelName = "sjaa-unread-seen"): CrossTabPo
   // processes); browsers ignore this.
   (channel as unknown as { unref?: () => void }).unref?.();
   const listeners = new Set<(section: string) => void>();
+  // A BroadcastChannel cannot be reopened once closed. Guard post/close so a
+  // closed channel never throws (e.g. after a StrictMode unmount/remount cycle
+  // leaves a mounted AdminShell with a closed port).
+  let closed = false;
   channel.onmessage = (event: MessageEvent) => {
+    if (closed) return;
     const section = (event.data as { section?: unknown } | null)?.section;
     if (typeof section === "string") listeners.forEach((listener) => listener(section));
   };
   return {
-    post: (section) => channel.postMessage({ section }),
+    post: (section) => {
+      if (closed) return;
+      channel.postMessage({ section });
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     close: () => {
+      if (closed) return;
+      closed = true;
       listeners.clear();
       channel.close();
     },

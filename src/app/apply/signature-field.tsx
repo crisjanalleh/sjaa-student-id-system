@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { DialogFrame } from "@/components/modal";
+import { acquireScrollLock, releaseScrollLock } from "@/components/modal/modal-runtime";
 
 // The ID signature box is 3:1. Every signature is trimmed and fitted into this frame,
 // so it lands on the ID the same way whether it was drawn or uploaded.
@@ -314,10 +315,12 @@ function SignaturePadModal({ onSave, onCancel }: { onSave: (dataUrl: string) => 
   }, [portrait]);
 
   useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    // Lock body scroll while the signature pad is open using the shared,
+    // reference-counted scroll lock (the same one DialogFrame uses) so the
+    // lock is reliably released — and scrolling restored — when the pad closes.
+    const token = acquireScrollLock();
     return () => {
-      document.body.style.overflow = previous;
+      releaseScrollLock(token);
       leaveLandscape();
     };
   }, []);
