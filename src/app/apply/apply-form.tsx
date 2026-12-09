@@ -220,21 +220,26 @@ function CropModal({
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
               const p = canvasPos(e.clientX, e.clientY);
-              const count = pointers.current.size;
               pointers.current.set(e.pointerId, { x: p.x, y: p.y });
-              if (count === 1) {
-                // Two pointers now down -> start pinch
+              if (pointers.current.size === 2) {
+                // Two distinct pointers down -> start pinch. (Decide from the
+                // size *after* inserting: a reused pointerId, e.g. the desktop
+                // mouse, overwrites instead of growing the map.)
                 const ids = Array.from(pointers.current.values());
-                const dx = ids[1].x - ids[0].x;
-                const dy = ids[1].y - ids[0].y;
-                pinch.current = {
-                  initialDist: Math.hypot(dx, dy),
-                  initialScale: scale,
-                  startPos: pos,
-                  center: { x: (ids[0].x + ids[1].x) / 2, y: (ids[0].y + ids[1].y) / 2 },
-                };
-              } else {
+                const a = ids[0];
+                const b = ids[1];
+                if (a && b) {
+                  drag.current = null;
+                  pinch.current = {
+                    initialDist: Math.hypot(b.x - a.x, b.y - a.y),
+                    initialScale: scale,
+                    startPos: pos,
+                    center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+                  };
+                }
+              } else if (pointers.current.size === 1) {
                 // Single pointer -> start drag
+                pinch.current = null;
                 drag.current = { startPos: pos, startPointer: p };
               }
             }}
@@ -244,10 +249,10 @@ function CropModal({
               if (pinch.current) {
                 // Pinch zoom
                 const ids = Array.from(pointers.current.values());
-                if (ids.length >= 2) {
-                  const dx = ids[1].x - ids[0].x;
-                  const dy = ids[1].y - ids[0].y;
-                  const dist = Math.hypot(dx, dy);
+                const a = ids[0];
+                const b = ids[1];
+                if (a && b) {
+                  const dist = Math.hypot(b.x - a.x, b.y - a.y);
                   if (dist > 0 && pinch.current.initialDist > 0) {
                     const nextScale = clampScale(
                       pinch.current.initialScale * (dist / pinch.current.initialDist),
@@ -279,18 +284,20 @@ function CropModal({
             }}
             onPointerUp={(e) => {
               pointers.current.delete(e.pointerId);
-              if (pointers.current.size < 2) pinch.current = null;
-              drag.current = null;
+              if (pointers.current.size < 2) {
+                pinch.current = null;
+                // Hand off to a single-pointer drag with the finger still down.
+                const remaining = Array.from(pointers.current.values())[0];
+                drag.current = remaining ? { startPos: pos, startPointer: remaining } : null;
+              }
             }}
             onPointerCancel={(e) => {
               pointers.current.delete(e.pointerId);
-              if (pointers.current.size < 2) pinch.current = null;
-              drag.current = null;
-            }}
-            onPointerLeave={(e) => {
-              pointers.current.delete(e.pointerId);
-              if (pointers.current.size < 2) pinch.current = null;
-              drag.current = null;
+              if (pointers.current.size < 2) {
+                pinch.current = null;
+                const remaining = Array.from(pointers.current.values())[0];
+                drag.current = remaining ? { startPos: pos, startPointer: remaining } : null;
+              }
             }}
             onWheel={(e) => {
               e.preventDefault();

@@ -15,6 +15,7 @@ import {
   Filter,
   GraduationCap,
   Layers,
+  ListChecks,
   Lock,
   Play,
   Search,
@@ -31,6 +32,7 @@ import SortIcon from "@/components/sort-icon";
 import { Modal } from "@/components/modal";
 import { readJsonResponse } from "@/lib/client-response";
 import { GRADE_LEVELS, TRACK_STRANDS } from "@/lib/fields";
+import { normalizeSchoolYear } from "@/lib/school-year";
 
 type Term = {
   id: number;
@@ -77,6 +79,21 @@ type Listing = {
   };
 };
 
+type BulkTarget = {
+  id: number;
+  applicationCode: string;
+  studentIdNumber: string;
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  suffix: string | null;
+  gradeLevel: string;
+  trackStrand: string | null;
+  kind: "new" | "outdated";
+  validationStatus: string;
+  validationUpdatedAt: string | null;
+};
+
 const EMPTY_LISTING: Listing = {
   rows: [],
   total: 0,
@@ -98,7 +115,7 @@ const STATUS_LABEL: Record<ValidationRow["validationStatus"], string> = {
   revoked: "Revoked",
 };
 
-function studentName(row: ValidationRow) {
+function studentName(row: { firstName: string; middleName: string | null; lastName: string; suffix: string | null }) {
   const mi = row.middleName ? `${row.middleName.charAt(0)}.` : "";
   const first = `${row.firstName}${mi}`.trim();
   const sfx = row.suffix ? ` ${row.suffix}` : "";
@@ -111,6 +128,10 @@ function dateLabel(value: string | null) {
     dateStyle: "medium",
     timeZone: "Asia/Manila",
   }).format(new Date(value));
+}
+
+function statusWord(status: Term["status"]) {
+  return status === "open" ? "Active" : status === "closed" ? "Closed" : "Draft";
 }
 
 export default function ValidationManager({
@@ -141,6 +162,7 @@ export default function ValidationManager({
   const [createStartsOn, setCreateStartsOn] = useState("");
   const [createEndsOn, setCreateEndsOn] = useState("");
   const [busy, setBusy] = useState(false);
+  const [termStatusPending, setTermStatusPending] = useState<"open" | "closed" | null>(null);
   const [activeRow, setActiveRow] = useState<ValidationRow | null>(null);
   const [action, setAction] = useState("validated");
   const [actionGrade, setActionGrade] = useState("");
@@ -151,11 +173,40 @@ export default function ValidationManager({
   const [historicalCorrection, setHistoricalCorrection] = useState(false);
   const [physicalStampVerified, setPhysicalStampVerified] = useState(false);
   const [sort, setSort] = useState<{ key: "student" | "grade" | "appStatus" | "validation" | "validated"; dir: "asc" | "desc" }>({ key: "student", dir: "asc" });
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkTargets, setBulkTargets] = useState<BulkTarget[]>([]);
+  const [bulkPage, setBulkPage] = useState(1);
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkApplying, setBulkApplying] = useState(false);
 
   const selectedTerm = useMemo(
     () => terms.find((term) => String(term.id) === termId) ?? null,
     [terms, termId],
   );
+
+  // A term may only exist once per school year + semester. Flag the entered
+  // combination up front so the admin is stopped before submitting a duplicate.
+  const createDuplicate = useMemo(() => {
+    const year = normalizeSchoolYear(createYear);
+    if (!year) return null;
+    return terms.find((term) => term.schoolYear === year && term.semester === createSemester) ?? null;
+  }, [createYear, createSemester, terms]);
+
+  // Opening a draft must not produce a second active term for the same
+  // school year + semester.
+  const openDuplicate = useMemo(() => {
+    if (!selectedTerm) return null;
+    return (
+      terms.find(
+        (term) =>
+          term.id !== selectedTerm.id &&
+          term.schoolYear === selectedTerm.schoolYear &&
+          term.semester === selectedTerm.semester &&
+          term.status === "open",
+      ) ?? null
+    );
+  }, [selectedTerm, terms]);
+
   const historicalAction = historicalEntry || historicalCorrection;
 
   useEffect(() => {
@@ -201,6 +252,12 @@ export default function ValidationManager({
 
   async function createTerm(event: FormEvent) {
     event.preventDefault();
+    if (createDuplicate) {
+      setError(
+        `A ${SEMESTER_LABEL[createDuplicate.semester]} ${createDuplicate.schoolYear} term already exists (${statusWord(createDuplicate.status)}). Each school year and semester can have only one term.`,
+      );
+      return;
+    }
     if (!createStartsOn || !createEndsOn) {
       setError("Start date and end date are required.");
       return;
@@ -247,12 +304,8 @@ export default function ValidationManager({
     }
   }
 
-  async function setTermStatus(nextStatus: "open" | "closed") {
+  async function applyTermStatus(nextStatus: "open" | "closed") {
     if (!selectedTerm || busy) return;
-    const prompt = nextStatus === "open"
-      ? `Open ${SEMESTER_LABEL[selectedTerm.semester]} ${selectedTerm.schoolYear}? This enables validation updates.`
-      : `Close ${SEMESTER_LABEL[selectedTerm.semester]} ${selectedTerm.schoolYear}? This makes the term read-only.`;
-    if (!window.confirm(prompt)) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -268,11 +321,16 @@ export default function ValidationManager({
       );
       if (!response.ok || !data.ok) throw new Error(data.error || `Could not update the term (HTTP ${response.status}).`);
       updateTerm({ ...selectedTerm, status: nextStatus });
-      setNotice(`Term ${nextStatus}.`);
+      setNotice(
+        nextStatus === "open"
+          ? "Term opened. Validation updates are now enabled."
+          : "Term closed. The term is now read-only.",
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update the term.");
     } finally {
       setBusy(false);
+      setTermStatusPending(null);
     }
   }
 
@@ -297,13 +355,6 @@ export default function ValidationManager({
       setError("Confirm that the physical ID stamp or sticker was verified.");
       return;
     }
-    if (!window.confirm(
-      historicalCorrection
-        ? `Correct the existing ${STATUS_LABEL[activeRow.validationStatus]} record for ${studentName(activeRow)} as validated from a verified physical ID stamp/sticker? The previous record will remain in the audit history.`
-        : historicalEntry
-          ? `Record a historical validation for ${studentName(activeRow)} for ${SEMESTER_LABEL[selectedTerm.semester]} ${selectedTerm.schoolYear}, based on a physical ID stamp/sticker?`
-        : `${action === "correct" ? "Correct" : "Record"} ${studentName(activeRow)} for ${SEMESTER_LABEL[selectedTerm.semester]} ${selectedTerm.schoolYear} as ${action === "correct" ? "a corrected term snapshot" : action.replace("_", " ")}?`,
-    )) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -337,6 +388,67 @@ export default function ValidationManager({
       setError(err instanceof Error ? err.message : "Could not save validation.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openBulk() {
+    if (!selectedTerm || busy || bulkLoading) return;
+    setBulkLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/admin/validation/bulk?termId=${selectedTerm.id}`, { cache: "no-store" });
+      const data = await readJsonResponse<{ ok?: boolean; error?: string; targets?: BulkTarget[] }>(
+        response,
+        "The server returned an empty or invalid response while loading records to update",
+      );
+      if (!response.ok || !data.ok) throw new Error(data.error || `Could not load records to update (HTTP ${response.status}).`);
+      const targets = data.targets ?? [];
+      if (targets.length === 0) {
+        setNotice("All eligible records are already up to date for this term. Nothing to bulk-update.");
+        return;
+      }
+      setBulkTargets(targets);
+      setBulkPage(1);
+      setBulkOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load records to update.");
+    } finally {
+      setBulkLoading(false);
+    }
+  }
+
+  async function applyBulk() {
+    if (!selectedTerm || bulkApplying) return;
+    setBulkApplying(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/admin/validation/bulk", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
+        body: JSON.stringify({ termId: selectedTerm.id }),
+      });
+      const data = await readJsonResponse<{ ok?: boolean; error?: string; created?: number; refreshed?: number; failed?: number; messages?: string[] }>(
+        response,
+        "The server returned an empty or invalid response while applying the bulk update",
+      );
+      if (!response.ok || !data.ok) throw new Error(data.error || `Could not complete the bulk update (HTTP ${response.status}).`);
+      const created = data.created ?? 0;
+      const refreshed = data.refreshed ?? 0;
+      const failed = data.failed ?? 0;
+      setBulkOpen(false);
+      setBulkTargets([]);
+      setRefresh((value) => value + 1);
+      setNotice(
+        failed > 0
+          ? `Bulk update finished: ${created} newly validated, ${refreshed} refreshed. ${failed} could not be updated — ${data.messages?.[0] ?? "refresh the register and retry"}.`
+          : `Bulk update complete: ${created} newly validated, ${refreshed} outdated refreshed.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not complete the bulk update.");
+    } finally {
+      setBulkApplying(false);
     }
   }
 
@@ -399,6 +511,19 @@ export default function ValidationManager({
       </button>
     </th>
   );
+
+  const termLabel = selectedTerm ? `${SEMESTER_LABEL[selectedTerm.semester]} ${selectedTerm.schoolYear}` : "this term";
+  const termDates =
+    selectedTerm?.startsOn && selectedTerm?.endsOn
+      ? `${dateLabel(selectedTerm.startsOn)} → ${dateLabel(selectedTerm.endsOn)}`
+      : null;
+
+  const BULK_PAGE_SIZE = 15;
+  const bulkFresh = bulkTargets.filter((target) => target.kind === "new").length;
+  const bulkOutdated = bulkTargets.length - bulkFresh;
+  const bulkPageCount = Math.max(1, Math.ceil(bulkTargets.length / BULK_PAGE_SIZE));
+  const bulkPageSafe = Math.min(bulkPage, bulkPageCount);
+  const bulkPageTargets = bulkTargets.slice((bulkPageSafe - 1) * BULK_PAGE_SIZE, bulkPageSafe * BULK_PAGE_SIZE);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 pb-12">
@@ -581,12 +706,12 @@ export default function ValidationManager({
               {selectedTerm && (selectedTerm.status === "draft" || selectedTerm.status === "open") && (
                 <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] pt-4">
                   {selectedTerm.status === "draft" && (
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void setTermStatus("open")} disabled={busy}>
-                      <Play className="h-3.5 w-3.5" aria-hidden /> Activate term
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => setTermStatusPending("open")} disabled={busy}>
+                      <Play className="h-3.5 w-3.5" aria-hidden /> Open term
                     </button>
                   )}
                   {selectedTerm.status === "open" && (
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => void setTermStatus("closed")} disabled={busy} style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => setTermStatusPending("closed")} disabled={busy} style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
                       <Lock className="h-3.5 w-3.5" aria-hidden /> Close term
                     </button>
                   )}
@@ -667,8 +792,18 @@ export default function ValidationManager({
                 </div>
               </div>
 
+              {createDuplicate && (
+                <p
+                  className="rounded-md border px-3 py-2 text-xs leading-relaxed"
+                  style={{ borderColor: "var(--danger)", background: "color-mix(in srgb, var(--danger) 8%, var(--card))", color: "var(--danger)" }}
+                  role="alert"
+                >
+                  A {SEMESTER_LABEL[createDuplicate.semester]} {createDuplicate.schoolYear} term already exists ({statusWord(createDuplicate.status).toLowerCase()}). Each school year and semester can have only one term — choose the existing term above instead.
+                </p>
+              )}
+
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] pt-4">
-                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !!createDuplicate}>
                   Create draft term
                 </button>
               </div>
@@ -761,6 +896,17 @@ export default function ValidationManager({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1 md:col-span-2 xl:col-span-1">
+                  {selectedTerm.status === "open" && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => void openBulk()}
+                      disabled={busy || bulkLoading || bulkApplying || listing.summary.eligible === 0}
+                      title="Update all records that are not yet validated or whose grade/strand snapshot is outdated"
+                    >
+                      <ListChecks className="h-3.5 w-3.5" aria-hidden /> {bulkLoading ? "Loading…" : "Bulk update"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-primary min-h-[calc(19.6px+var(--d-inp-y)*2+2px)] px-3.5"
@@ -907,6 +1053,133 @@ export default function ValidationManager({
         </section>
       )}
 
+      <Modal
+        isOpen={termStatusPending !== null}
+        onClose={() => setTermStatusPending(null)}
+        title={termStatusPending === "open" ? "Open academic term" : "Close academic term"}
+        size="md"
+        panelClassName={termStatusPending === "open" ? "modal-header-centered" : ""}
+        preventCloseWhileBusy={busy}
+      >
+        <div className="space-y-5">
+          <div className="space-y-1.5">
+            <p className="text-sm font-semibold text-[var(--ink)]">
+              {termStatusPending === "open" ? "Open" : "Close"} {termLabel}?
+            </p>
+            {termDates && <p className="text-xs text-muted">{termDates}</p>}
+            <p className="text-sm leading-relaxed text-muted">
+              {termStatusPending === "open"
+                ? "Validation updates will be enabled for this term."
+                : "The term will become read-only. Ordinary validation changes can no longer be recorded."}
+            </p>
+          </div>
+
+          {termStatusPending === "open" && openDuplicate && (
+            <p
+              className="rounded-md border px-3 py-2 text-xs leading-relaxed"
+              style={{ borderColor: "var(--danger)", background: "color-mix(in srgb, var(--danger) 8%, var(--card))", color: "var(--danger)" }}
+              role="alert"
+            >
+              An active {termLabel} term already exists. Close it before opening this draft.
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn btn-outline" onClick={() => setTermStatusPending(null)} disabled={busy}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => termStatusPending && void applyTermStatus(termStatusPending)}
+              disabled={busy || (termStatusPending === "open" && !!openDuplicate)}
+            >
+              {busy ? "Saving…" : termStatusPending === "open" ? "Open term" : "Close term"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={bulkOpen}
+        onClose={() => { setBulkOpen(false); setBulkTargets([]); }}
+        title="Bulk update records"
+        size="xl"
+        panelClassName="modal-header-centered"
+        preventCloseWhileBusy={bulkApplying}
+        headerContent={
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span>
+              <span className="font-bold text-[var(--ink)]">{bulkTargets.length}</span> <span className="text-muted">to update</span>
+            </span>
+            <span className="text-muted" aria-hidden>·</span>
+            <span>
+              <span className="font-bold text-[var(--ink)]">{bulkFresh}</span> <span className="text-muted">new</span>
+            </span>
+            <span className="text-muted" aria-hidden>·</span>
+            <span>
+              <span className="font-bold text-[var(--ink)]">{bulkOutdated}</span> <span className="text-muted">outdated</span>
+            </span>
+          </div>
+        }
+        footer={
+          <>
+            <button type="button" className="btn btn-outline" onClick={() => { setBulkOpen(false); setBulkTargets([]); }} disabled={bulkApplying}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => void applyBulk()} disabled={bulkApplying || bulkTargets.length === 0}>
+              {bulkApplying ? "Updating…" : `Update ${bulkTargets.length} records`}
+            </button>
+          </>
+        }
+      >
+        <div>
+          <p className="text-sm leading-relaxed text-muted">
+            Records needing an update for this term. New records will be marked validated; outdated records will have their grade/strand snapshot refreshed to match the application.
+          </p>
+          <div className="mt-3 overflow-x-auto rounded-md border" style={{ borderColor: "var(--line)" }}>
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Student</th>
+                  <th>Grade / Strand</th>
+                  <th>Update</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bulkPageTargets.map((target) => (
+                  <tr key={target.id}>
+                    <td>
+                      <p className="font-bold text-[var(--ink)]">{studentName(target)}</p>
+                      <p className="text-muted mt-0.5 font-mono text-[11px]">{target.studentIdNumber} · {target.applicationCode}</p>
+                    </td>
+                    <td className="text-xs">{target.gradeLevel}{target.trackStrand ? ` · ${target.trackStrand}` : ""}</td>
+                    <td>
+                      <span className={`badge ${target.kind === "new" ? "badge-pending" : "badge-neutral"}`}>
+                        {target.kind === "new" ? "Not yet validated" : "Outdated"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center justify-between pt-3 text-xs">
+            <span className="text-muted">
+              {bulkTargets.length ? `Showing ${(bulkPageSafe - 1) * BULK_PAGE_SIZE + 1}–${Math.min(bulkPageSafe * BULK_PAGE_SIZE, bulkTargets.length)} of ${bulkTargets.length}` : "No records"}
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn btn-outline btn-sm" disabled={bulkPageSafe <= 1} onClick={() => setBulkPage((value) => Math.max(1, value - 1))} aria-label="Previous page">
+                <ChevronLeft className="h-4 w-4" aria-hidden />
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" disabled={bulkPageSafe >= bulkPageCount} onClick={() => setBulkPage((value) => Math.min(bulkPageCount, value + 1))} aria-label="Next page">
+                <ChevronRight className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
       {activeRow && selectedTerm && (
         <Modal
           isOpen={!!activeRow}
@@ -917,6 +1190,7 @@ export default function ValidationManager({
               : historicalEntry ? "Historical Validation Entry" : "Update semester record"
           }
           size="lg"
+          panelClassName="modal-header-centered"
           preventCloseWhileBusy={busy}
         >
           <form onSubmit={saveAction} className="space-y-4">

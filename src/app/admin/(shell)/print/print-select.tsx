@@ -896,7 +896,7 @@ export default function PrintSelect({
           onClose={() => { setMultiDialogOpen(false); setSingleDialogOpen(false); setError(""); }}
           title="Confirm Batch Print"
           size="xl"
-          panelClassName="batch-print-review-modal"
+          panelClassName="batch-print-review-modal modal-header-centered"
           preventCloseWhileBusy={busy}
           showCloseButton={true}
           headerContent={

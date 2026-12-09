@@ -126,6 +126,19 @@ export default function DialogFrame({
       if (focusable.length > 0) focusable[0].focus();
       else panel.focus();
     }
+
+    // Release the scroll lock / overlay stack entry on unmount too. Callers
+    // often remove the dialog abruptly (e.g. a confirmed photo crop unmounts
+    // the modal without the closing phase), so relying on the "closed" effect
+    // alone would leak the body scroll lock and break page scrolling.
+    return () => {
+      if (scrollLockTokenRef.current) {
+        releaseScrollLock(scrollLockTokenRef.current);
+        scrollLockTokenRef.current = null;
+      }
+      unregisterOverlay(overlayIdRef.current);
+      overlayIdRef.current = -1;
+    };
   }, [requestClose]);
 
   // Keyboard and focusin handlers - only active when dialog is interactive (open phase) and topmost

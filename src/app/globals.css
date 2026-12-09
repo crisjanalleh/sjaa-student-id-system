@@ -3565,6 +3565,11 @@ html[data-theme="dark"] .btn-signout:hover:not(:disabled) {
   margin: -1px -1px 0 -1px;
 }
 
+/* Opt-in: vertically center a modal's title with its close button. */
+.sjaa-modal-panel.modal-header-centered .sjaa-modal-header {
+  align-items: center;
+}
+
 /* Modal body — independently scrollable */
 .sjaa-modal-body {
   flex: 1 1 auto;
